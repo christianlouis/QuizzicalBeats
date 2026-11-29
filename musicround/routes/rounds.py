@@ -59,6 +59,108 @@ ROUND_SHARE_EDIT_ROLES = {'editor', 'producer', 'admin'}
 ROUND_SHARE_PRODUCE_ROLES = {'producer', 'admin'}
 ROUND_SHARE_MANAGE_ROLES = {'admin'}
 ROUND_SHARE_COMMENT_ROLES = {'comment', 'editor', 'producer', 'admin'}
+
+
+ROUND_MP3_DEFAULT_CLIP_SECONDS = 30.0
+ROUND_MP3_CLIP_FADE_MS = 750
+NUMBER_WORDS_DE = {
+    1: 'eins', 2: 'zwei', 3: 'drei', 4: 'vier', 5: 'fünf', 6: 'sechs', 7: 'sieben',
+    8: 'acht', 9: 'neun', 10: 'zehn', 11: 'elf', 12: 'zwölf', 13: 'dreizehn',
+    14: 'vierzehn', 15: 'fünfzehn', 16: 'sechzehn', 17: 'siebzehn', 18: 'achtzehn',
+    19: 'neunzehn', 20: 'zwanzig',
+}
+
+
+def _round_clip_limit_ms():
+    """Return the maximum length of one song clip in a generated round MP3.
+
+    Deezer normally serves 30 second previews, but some sources return longer
+    audio (for example 90 second previews). Clips are capped so every track in
+    a round has the same, quiz-friendly length.
+    """
+    raw_value = current_app.config.get('ROUND_MP3_CLIP_SECONDS', ROUND_MP3_DEFAULT_CLIP_SECONDS)
+    try:
+        seconds = float(raw_value)
+    except (TypeError, ValueError):
+        seconds = ROUND_MP3_DEFAULT_CLIP_SECONDS
+    if seconds <= 0:
+        return None
+    return int(seconds * 1000)
+
+
+def _cap_song_clip(audio):
+    """Trim a song preview to the configured clip length with a short fade-out."""
+    limit_ms = _round_clip_limit_ms()
+    if limit_ms is None or len(audio) <= limit_ms:
+        return audio
+    fade_ms = min(ROUND_MP3_CLIP_FADE_MS, limit_ms // 4)
+    return audio[:limit_ms].fade_out(fade_ms)
+
+
+def _number_announcement_audio(number):
+    """Load the spoken announcement for track ``number``.
+
+    Bundled announcements exist for the first tracks only. For higher track
+    numbers the announcement is generated once with text-to-speech and cached
+    next to the generated round files, so rounds with more tracks still work.
+    """
+    static_path = os.path.join(current_app.root_path, 'static', 'audio', f'{number}.mp3')
+    if os.path.exists(static_path):
+        return AudioSegment.from_mp3(static_path)
+
+    cache_dir = os.path.join(
+        current_app.config.get('ROUND_MP3_DIR', app_data_path('rounds')), 'number_audio'
+    )
+    cache_path = os.path.join(cache_dir, f'{number}.mp3')
+    if os.path.exists(cache_path):
+        return AudioSegment.from_mp3(cache_path)
+
+    from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
+
+    word_de = NUMBER_WORDS_DE.get(number, str(number))
+    text = f'Nummer {word_de}. Number {number}.'
+    service = current_app.config.get('NUMBER_AUDIO_TTS_SERVICE', 'polly')
+    username = getattr(current_user, 'username', None) or 'system'
+    mp3_type = f'number_{number}'
+    if not generate_tts_mp3(text, username, mp3_type, service=service):
+        raise FileNotFoundError(f'No announcement audio for track {number}')
+    generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
+    os.makedirs(cache_dir, exist_ok=True)
+    shutil.copyfile(generated_path, cache_path)
+    return AudioSegment.from_mp3(cache_path)
+
+
+def _deezer_preview_url(deezer_client, song):
+    """Return a playable Deezer preview URL for ``song``.
+
+    The stored Deezer track sometimes has no preview (regional or licensing
+    gaps). In that case search Deezer for the same artist and title and use
+    the first matching track that has a preview.
+    """
+    track = deezer_client.get_track(song.deezer_id) or {}
+    preview_url = track.get('preview')
+    if preview_url:
+        return preview_url
+
+    artist = (song.artist or '').strip()
+    title = (song.title or '').strip()
+    if not artist or not title:
+        return None
+    search_tracks = getattr(deezer_client, 'search_tracks', None)
+    if search_tracks is None:
+        return None
+    candidates = search_tracks(f'artist:"{artist}" track:"{title}"', limit=10)
+    candidates = candidates or search_tracks(f'{artist} {title}', limit=10)
+    wanted_title = title.lower()
+    for candidate in candidates or []:
+        candidate_title = (candidate.get('title') or '').lower()
+        if candidate.get('preview') and wanted_title in candidate_title:
+            current_app.logger.info(
+                'Using alternative Deezer track %s for %s (stored ID %s has no preview)',
+                candidate.get('id'), title, song.deezer_id,
+            )
+            return candidate.get('preview')
+    return None
 _INVALID_XML_CHARACTERS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 
@@ -1419,9 +1521,8 @@ def round_mp3(round_id):
 
         # First pass - append each song's preview with number announcements
         for i, song in enumerate(songs):
-            number_audio_path = os.path.join(current_app.root_path, 'static', 'audio', f'{i+1}.mp3')
             try:
-                number_audio = AudioSegment.from_mp3(number_audio_path)
+                number_audio = _number_announcement_audio(i + 1)
                 number_segments.append(number_audio)
             except Exception as e:
                 return _round_generation_failure_response(
@@ -1434,9 +1535,7 @@ def round_mp3(round_id):
                 try:
                     # Fetch fresh preview URL from Deezer API
                     deezer_client = current_app.config['deezer']
-                    track = deezer_client.get_track(song.deezer_id)
-                    current_app.logger.info(f"Deezer track info: {track}")  # Log the track info
-                    preview_url = track.get('preview')
+                    preview_url = _deezer_preview_url(deezer_client, song)
                     if not preview_url:
                         return _round_generation_failure_response(
                             round_id,
@@ -1455,7 +1554,7 @@ def round_mp3(round_id):
                             temp_song_file.write(chunk)
 
                     source_audio = AudioSegment.from_mp3(temp_song_path)
-                    song_audio = _level_song_preview_for_round(source_audio)
+                    song_audio = _level_song_preview_for_round(_cap_song_clip(source_audio))
                     current_app.logger.info(
                         "Leveled preview for song %s: %.2f dBFS / %.2f dB peak -> %.2f dBFS / %.2f dB peak",
                         song.id,

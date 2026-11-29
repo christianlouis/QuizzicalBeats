@@ -97,6 +97,8 @@ class Config:
     # writable before MP3/PDF generation, export, scheduling, or delivery.
     DATA_DIR = os.getenv("DATA_DIR", "/data")
     ROUND_MP3_DIR = os.getenv("ROUND_MP3_DIR", "/data/rounds")
+    ROUND_MP3_CLIP_SECONDS = float(os.getenv("ROUND_MP3_CLIP_SECONDS", "30"))
+    NUMBER_AUDIO_TTS_SERVICE = os.getenv("NUMBER_AUDIO_TTS_SERVICE", "polly")
     ROUND_PDF_DIR = os.getenv("ROUND_PDF_DIR", "/data/pdfs")
     ROUND_PREVIEW_TARGET_DBFS = _float_from_env("ROUND_PREVIEW_TARGET_DBFS", -16.0)
     ROUND_PREVIEW_PEAK_DBFS = _float_from_env("ROUND_PREVIEW_PEAK_DBFS", -1.0)

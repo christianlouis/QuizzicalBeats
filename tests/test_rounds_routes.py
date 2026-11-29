@@ -2513,3 +2513,95 @@ class TestRoundEmailRoute:
             'error': 'Round quality gate could not run. Please try again later or contact an administrator.',
         }
         mock_send.assert_not_called()
+
+
+class _DeezerSearchStub:
+    """Deezer stub whose stored track has no preview but search finds one."""
+
+    def __init__(self, results):
+        self.results = results
+        self.queries = []
+
+    def get_track(self, deezer_id):
+        return {'id': deezer_id, 'preview': None}
+
+    def search_tracks(self, query, limit=50):
+        self.queries.append(query)
+        return self.results
+
+
+class TestRoundMp3ClipsAndAnnouncements:
+    def test_long_preview_is_capped_to_configured_clip_length(self, app):
+        from musicround.routes.rounds import _cap_song_clip
+
+        with app.app_context():
+            app.config['ROUND_MP3_CLIP_SECONDS'] = 30
+            long_audio = AudioSegment.silent(duration=90_000)
+            short_audio = AudioSegment.silent(duration=20_000)
+
+            assert len(_cap_song_clip(long_audio)) == 30_000
+            assert len(_cap_song_clip(short_audio)) == 20_000
+
+    def test_clip_cap_can_be_disabled(self, app):
+        from musicround.routes.rounds import _cap_song_clip
+
+        with app.app_context():
+            app.config['ROUND_MP3_CLIP_SECONDS'] = 0
+            assert len(_cap_song_clip(AudioSegment.silent(duration=90_000))) == 90_000
+
+    def test_missing_number_announcement_is_generated_and_cached(self, app, tmp_path):
+        from musicround.routes import rounds as rounds_module
+
+        user_dir = tmp_path / 'user'
+        user_dir.mkdir()
+
+        def fake_tts(text, username, mp3_type, service='polly', **kwargs):
+            assert 'neun' in text and 'Number 9' in text
+            AudioSegment.silent(duration=500).export(user_dir / f'{mp3_type}.mp3', format='mp3')
+            return f'custommp3/{username}/{mp3_type}.mp3'
+
+        with app.test_request_context():
+            app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            with (
+                patch('musicround.helpers.utils.generate_tts_mp3', side_effect=fake_tts) as tts,
+                patch(
+                    'musicround.helpers.utils.get_user_mp3_directory',
+                    return_value=str(user_dir),
+                ),
+            ):
+                first = rounds_module._number_announcement_audio(9)
+                second = rounds_module._number_announcement_audio(9)
+
+            assert len(first) > 0 and len(second) > 0
+            assert tts.call_count == 1
+            assert (tmp_path / 'rounds' / 'number_audio' / '9.mp3').exists()
+
+    def test_bundled_number_announcement_is_used_without_tts(self, app):
+        from musicround.routes import rounds as rounds_module
+
+        with app.test_request_context():
+            with patch('musicround.helpers.utils.generate_tts_mp3') as tts:
+                audio = rounds_module._number_announcement_audio(1)
+            assert len(audio) > 0
+            tts.assert_not_called()
+
+    def test_preview_falls_back_to_matching_deezer_search_result(self, app):
+        from types import SimpleNamespace
+        from musicround.routes.rounds import _deezer_preview_url
+
+        song = SimpleNamespace(deezer_id=1, artist='Slash', title='Anastasia')
+        stub = _DeezerSearchStub([
+            {'id': 2, 'title': 'Other Song', 'preview': 'https://example.test/other.mp3'},
+            {'id': 3, 'title': 'Anastasia', 'preview': 'https://example.test/anastasia.mp3'},
+        ])
+        with app.app_context():
+            assert _deezer_preview_url(stub, song) == 'https://example.test/anastasia.mp3'
+
+    def test_preview_fallback_returns_none_without_match(self, app):
+        from types import SimpleNamespace
+        from musicround.routes.rounds import _deezer_preview_url
+
+        song = SimpleNamespace(deezer_id=1, artist='Slash', title='Anastasia')
+        stub = _DeezerSearchStub([{'id': 2, 'title': 'Other', 'preview': 'https://x.test/a.mp3'}])
+        with app.app_context():
+            assert _deezer_preview_url(stub, song) is None
