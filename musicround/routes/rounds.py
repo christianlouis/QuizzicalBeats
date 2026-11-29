@@ -97,6 +97,60 @@ def _cap_song_clip(audio):
     return audio[:limit_ms].fade_out(fade_ms)
 
 
+def _configured_tts_services():
+    """TTS services that have credentials in this deployment."""
+    cfg = current_app.config
+    services = []
+    if cfg.get('AWS_ACCESS_KEY_ID') and cfg.get('AWS_SECRET_ACCESS_KEY'):
+        services.append('polly')
+    if cfg.get('ELEVENLABS_API_KEY'):
+        services.append('elevenlabs')
+    if cfg.get('OPENAI_API_KEY'):
+        services.append('openai')
+    return services
+
+
+def _number_audio_tts_services():
+    """Order in which TTS services are tried for number announcements.
+
+    An explicit NUMBER_AUDIO_TTS_SERVICE comes first, then the admin's
+    system-wide default TTS service, then every other configured service.
+    Services without credentials are skipped.
+    """
+    configured = _configured_tts_services()
+    preferred = [current_app.config.get('NUMBER_AUDIO_TTS_SERVICE') or None]
+    try:
+        preferred.append(SystemSetting.get('default_tts_service'))
+    except Exception:  # pragma: no cover - settings table unavailable
+        pass
+    order = []
+    for service in preferred + configured:
+        if service and service in configured and service not in order:
+            order.append(service)
+    return order
+
+
+def _number_audio_tts_options(service):
+    """Voice/model for number announcements (bilingual text)."""
+    options = {}
+    try:
+        if SystemSetting.get('default_tts_service') == service:
+            voice = SystemSetting.get('default_tts_voice')
+            model = SystemSetting.get('default_tts_model')
+            if voice:
+                options['voice'] = voice
+            if model:
+                options['model'] = model
+    except Exception:  # pragma: no cover - settings table unavailable
+        pass
+    if service == 'elevenlabs' and options.get('model', '').startswith('eleven_mono'):
+        options.pop('model')
+    if service == 'elevenlabs':
+        # The announcement mixes German and English.
+        options.setdefault('model', 'eleven_multilingual_v2')
+    return options
+
+
 def _number_announcement_audio(number):
     """Load the spoken announcement for track ``number``.
 
@@ -119,11 +173,25 @@ def _number_announcement_audio(number):
 
     word_de = NUMBER_WORDS_DE.get(number, str(number))
     text = f'Nummer {word_de}. Number {number}.'
-    service = current_app.config.get('NUMBER_AUDIO_TTS_SERVICE', 'polly')
     username = getattr(current_user, 'username', None) or 'system'
     mp3_type = f'number_{number}'
-    if not generate_tts_mp3(text, username, mp3_type, service=service):
-        raise FileNotFoundError(f'No announcement audio for track {number}')
+    tried = []
+    for service in _number_audio_tts_services():
+        options = _number_audio_tts_options(service)
+        try:
+            ok = generate_tts_mp3(text, username, mp3_type, service=service, **options)
+        except Exception as exc:  # pragma: no cover - defensive, helper logs itself
+            current_app.logger.warning('Number audio TTS via %s failed: %s', service, exc)
+            ok = None
+        tried.append(service)
+        if ok:
+            break
+        current_app.logger.warning('Number audio TTS via %s failed for track %s', service, number)
+    else:
+        raise FileNotFoundError(
+            f'No announcement audio for track {number}: text-to-speech failed '
+            f'(tried: {", ".join(tried) or "no TTS service configured"})'
+        )
     generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
     os.makedirs(cache_dir, exist_ok=True)
     shutil.copyfile(generated_path, cache_path)
