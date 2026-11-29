@@ -2562,6 +2562,7 @@ class TestRoundMp3ClipsAndAnnouncements:
 
         with app.test_request_context():
             app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            app.config['ELEVENLABS_API_KEY'] = 'test-key'
             with (
                 patch('musicround.helpers.utils.generate_tts_mp3', side_effect=fake_tts) as tts,
                 patch(
@@ -2575,6 +2576,59 @@ class TestRoundMp3ClipsAndAnnouncements:
             assert len(first) > 0 and len(second) > 0
             assert tts.call_count == 1
             assert (tmp_path / 'rounds' / 'number_audio' / '9.mp3').exists()
+
+    def test_number_announcement_falls_back_to_next_tts_service(self, app, tmp_path):
+        from musicround.routes import rounds as rounds_module
+
+        user_dir = tmp_path / 'user'
+        user_dir.mkdir()
+        calls = []
+
+        def fake_tts(text, username, mp3_type, service='polly', **kwargs):
+            calls.append((service, kwargs.get('model')))
+            if service == 'polly':
+                return None
+            AudioSegment.silent(duration=500).export(user_dir / f'{mp3_type}.mp3', format='mp3')
+            return f'custommp3/{username}/{mp3_type}.mp3'
+
+        with app.test_request_context():
+            app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            app.config['NUMBER_AUDIO_TTS_SERVICE'] = 'polly'
+            app.config['AWS_ACCESS_KEY_ID'] = 'id'
+            app.config['AWS_SECRET_ACCESS_KEY'] = 'secret'
+            app.config['ELEVENLABS_API_KEY'] = 'test-key'
+            with (
+                patch('musicround.helpers.utils.generate_tts_mp3', side_effect=fake_tts),
+                patch('musicround.helpers.utils.get_user_mp3_directory', return_value=str(user_dir)),
+            ):
+                audio = rounds_module._number_announcement_audio(10)
+
+        assert len(audio) > 0
+        assert calls == [('polly', None), ('elevenlabs', 'eleven_multilingual_v2')]
+
+    def test_number_announcement_prefers_system_default_tts_service(self, app):
+        from musicround.routes import rounds as rounds_module
+
+        with app.test_request_context():
+            app.config['NUMBER_AUDIO_TTS_SERVICE'] = ''
+            app.config['AWS_ACCESS_KEY_ID'] = 'id'
+            app.config['AWS_SECRET_ACCESS_KEY'] = 'secret'
+            app.config['ELEVENLABS_API_KEY'] = 'test-key'
+            with patch.object(
+                rounds_module.SystemSetting, 'get',
+                side_effect=lambda key, default=None: 'elevenlabs' if key == 'default_tts_service' else default,
+            ):
+                assert rounds_module._number_audio_tts_services() == ['elevenlabs', 'polly']
+
+    def test_number_announcement_without_tts_service_names_the_cause(self, app, tmp_path):
+        from musicround.routes import rounds as rounds_module
+
+        with app.test_request_context():
+            app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'ELEVENLABS_API_KEY', 'OPENAI_API_KEY'):
+                app.config[key] = None
+            with pytest.raises(FileNotFoundError, match='no TTS service configured'):
+                rounds_module._number_announcement_audio(11)
 
     def test_bundled_number_announcement_is_used_without_tts(self, app):
         from musicround.routes import rounds as rounds_module
