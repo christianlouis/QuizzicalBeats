@@ -206,6 +206,7 @@ def list_songs():
     })
 
 @api_bp.route('/songs/<int:song_id>', methods=['GET'])
+@login_required
 def song_detail(song_id):
     """API endpoint for getting song details."""
     song = Song.query.get_or_404(song_id)
@@ -257,7 +258,13 @@ def song_detail(song_id):
 @api_bp.route('/songs/<int:song_id>', methods=['PUT', 'DELETE'])
 @login_required
 def mutate_song_detail(song_id):
-    """API endpoint for updating and deleting song details."""
+    """API endpoint for updating and deleting song details.
+
+    Songs form a shared, ownerless library, so only administrators may change
+    or remove them.
+    """
+    if not current_user.is_admin:
+        return jsonify({'error': 'Only administrators can edit or delete library songs'}), 403
     song = Song.query.get_or_404(song_id)
 
     if request.method == 'PUT':
@@ -522,6 +529,7 @@ def refresh_song_metadata(song_id):
 # New API routes for tag operations
 
 @api_bp.route('/tags', methods=['GET'])
+@login_required
 def list_tags():
     """Get all available tags"""
     tags = Tag.query.order_by(Tag.name).all()
@@ -559,6 +567,7 @@ def create_tag():
     }), 201
 
 @api_bp.route('/songs/<int:song_id>/tags', methods=['GET'])
+@login_required
 def get_song_tags(song_id):
     """Get all tags for a specific song"""
     song = Song.query.get_or_404(song_id)
@@ -638,6 +647,7 @@ def remove_tag_from_song(song_id, tag_id):
     })
 
 @api_bp.route('/tags/<int:tag_id>', methods=['GET'])
+@login_required
 def get_songs_by_tag(tag_id):
     """Get all songs with a specific tag"""
     tag = Tag.query.get_or_404(tag_id)
@@ -831,6 +841,7 @@ def spotify_search():
         return jsonify({'error': 'Unable to perform Spotify search'}), 500
 
 @api_bp.route('/deezer/album/<album_id>', methods=['GET'])
+@login_required
 def get_deezer_album(album_id):
     try:
         # Get album details from Deezer using the DeezerClient instance from Flask app config
@@ -865,6 +876,7 @@ def get_deezer_album(album_id):
         return jsonify({'error': 'Unable to fetch album details'}), 500
 
 @api_bp.route('/deezer/playlist/<playlist_id>', methods=['GET'])
+@login_required
 def get_deezer_playlist(playlist_id):
     try:
         # Get playlist details from Deezer using the DeezerClient instance from Flask app config

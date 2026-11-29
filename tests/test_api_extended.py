@@ -46,6 +46,7 @@ class TestTagsApi:
 
     def test_get_tags_empty(self, app, client):
         """Test GET /api/tags returns empty tags list when no tags exist."""
+        _create_user_and_login(app, client, 'tagreader', 'tagreader@example.com')
         response = client.get('/api/tags')
         assert response.status_code == 200
         data = response.get_json()
@@ -116,6 +117,7 @@ class TestSongTagsApi:
     def test_get_song_tags_empty(self, app, client):
         """Test GET /api/songs/<id>/tags returns empty list for song with no tags."""
         song_id = _create_song(app, 'TagSong1', 'Artist')
+        _create_user_and_login(app, client, 'songtagreader', 'songtagreader@example.com')
         response = client.get(f'/api/songs/{song_id}/tags')
         assert response.status_code == 200
         data = response.get_json()
@@ -173,6 +175,7 @@ class TestSongTagsApi:
             db.session.commit()
             tag_id = tag.id
 
+        _create_user_and_login(app, client, 'tagsongsreader', 'tagsongsreader@example.com')
         response = client.get(f'/api/tags/{tag_id}')
         assert response.status_code == 200
 

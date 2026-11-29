@@ -132,7 +132,14 @@ TRACEBACK:
         
         try {
             const errorInfo = JSON.parse(errorInfoEl.getAttribute('data-error-info'));
-            
+            {% if current_user.is_authenticated %}
+            const csrfToken = "{{ csrf_token() }}";
+            {% else %}
+            // Friendly AI explanations are only available to signed-in users.
+            showTechnicalErrorFallback();
+            return;
+            {% endif %}
+
             // Set a timeout in case the API call takes too long
             const timeoutId = setTimeout(() => {
                 showTechnicalErrorFallback();
@@ -143,6 +150,7 @@ TRACEBACK:
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken,
                 },
                 body: JSON.stringify(errorInfo)
             })

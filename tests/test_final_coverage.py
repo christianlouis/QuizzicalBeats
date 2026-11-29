@@ -118,26 +118,31 @@ class TestDeezerRoutes:
 
     def test_deezer_search_page_loads(self, app, client):
         """Test that the Deezer search page is accessible."""
+        _login(app, client)
         response = client.get('/deezer-search')
         assert response.status_code == 200
 
     def test_deezer_album_page_loads(self, app, client):
         """Test that the Deezer album import page is accessible."""
+        _login(app, client)
         response = client.get('/import-deezer-album')
         assert response.status_code == 200
 
     def test_deezer_track_page_loads(self, app, client):
         """Test that the Deezer track import page is accessible."""
+        _login(app, client)
         response = client.get('/import-deezer-track')
         assert response.status_code == 200
 
     def test_deezer_playlist_page_loads(self, app, client):
         """Test that the Deezer playlist import page is accessible."""
+        _login(app, client)
         response = client.get('/import-deezer-playlist')
         assert response.status_code in (200, 302)
 
-    def test_deezer_track_import_error_hides_import_details(self, client, monkeypatch):
+    def test_deezer_track_import_error_hides_import_details(self, app, client, monkeypatch):
         """Deezer track import failures should not render raw helper errors."""
+        _login(app, client)
         monkeypatch.setattr(
             'musicround.routes.deezer_routes.ImportHelper.import_item',
             lambda *args, **kwargs: {
@@ -161,8 +166,9 @@ class TestDeezerRoutes:
         assert 'provider body' not in body
         assert 'traceback' not in body
 
-    def test_deezer_playlist_import_error_hides_import_details(self, client, monkeypatch):
+    def test_deezer_playlist_import_error_hides_import_details(self, app, client, monkeypatch):
         """Deezer playlist import failures should not render raw helper errors."""
+        _login(app, client)
         monkeypatch.setattr(
             'musicround.routes.deezer_routes.ImportHelper.import_item',
             lambda *args, **kwargs: {
@@ -186,8 +192,9 @@ class TestDeezerRoutes:
         assert 'provider body' not in body
         assert 'traceback' not in body
 
-    def test_deezer_album_import_error_hides_import_details(self, client, monkeypatch):
+    def test_deezer_album_import_error_hides_import_details(self, app, client, monkeypatch):
         """Deezer album import failures should not render raw helper errors."""
+        _login(app, client)
         monkeypatch.setattr(
             'musicround.routes.deezer_routes.ImportHelper.import_item',
             lambda *args, **kwargs: {

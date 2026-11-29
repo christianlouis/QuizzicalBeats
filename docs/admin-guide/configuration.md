@@ -219,6 +219,11 @@ DROPBOX_REDIRECT_URI=http://localhost:5000/users/dropbox/callback
 # Optional admin-only OAuth URL diagnostics. Keep disabled in production unless
 # actively troubleshooting redirect/proxy configuration.
 ENABLE_OAUTH_DEBUG=False
+
+# Default for "Allow New User Registrations" (local and OAuth signups) until an
+# admin saves System Settings. Closed by default; the very first account on an
+# empty database can always register so an administrator can be bootstrapped.
+ALLOW_SIGNUPS=False
 ```
 
 ### Email Configuration

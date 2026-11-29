@@ -113,7 +113,7 @@
             
             <div class="flex items-center mb-4">
                 <input type="checkbox" id="allow_signups" name="allow_signups" value="true"
-                       {% if settings.get('allow_signups', 'true') == 'true' %}checked{% endif %}
+                       {% if settings.get('allow_signups', 'true' if config.get('ALLOW_SIGNUPS') else 'false') == 'true' %}checked{% endif %}
                        class="w-4 h-4 text-blue-600 mr-2">
                 <label for="allow_signups" class="font-medium">Allow New User Registrations</label>
             </div>
