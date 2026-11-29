@@ -7,6 +7,7 @@ This guide explains the available methods for exporting your music quiz rounds f
 Quizzical Beats currently supports the following export options:
 
 - **PDF**: Round document with questions, answers, and song information
+  (for your own use; this export is frozen, printed kit material is produced in Quizarium)
 - **MP3**: Audio file with all songs concatenated for playback during your quiz
 - **JSON**: Metadata about the round and songs (exported automatically with Dropbox exports)
 - **Spotify and Deezer** create private playlists of the full recordings in your linked account.

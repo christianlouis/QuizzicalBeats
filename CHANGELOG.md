@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added the stable, versioned Music API v1 (`/api/v1`) for external clients such
+  as Quizarium: song search, paginated catalog export with ETag/304, building and
+  reading music rounds, playlist links, and an own-use-only snippet MP3 endpoint.
+  Scoped bearer tokens (`songs:read`, `rounds:write`, `audio:read`), per-principal
+  rate limiting, an OpenAPI 3.1 contract at `/api/v1/openapi.json`, contract
+  tests, and the `music_catalog_page` / `music_round` MCP tools sharing the same
+  service layer. The PDF export is frozen for own use.
 - Added admin user invitations (Admin > User Invitations): single-use, expiring
   links bound to an email address that work while public signups are closed.
   Tokens are stored only as SHA-256 hashes, emailed when SMTP is configured or

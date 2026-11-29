@@ -38,6 +38,11 @@ mutations.
 
 ## Tools
 
+External integrations (e.g. Quizarium) should prefer the stable REST contract in
+[Music API v1](music-api-v1.md). `find_songs`, `compile_round`, `music_catalog_page`
+and `music_round` are backed by the same service layer, so both surfaces return the
+same data.
+
 The MCP server exposes these tools:
 
 | Tool | Purpose |
@@ -63,6 +68,8 @@ The MCP server exposes these tools:
 | `parse_text_playlist` | Parse pasted text or CSV-like playlists into reviewable song candidates. |
 | `resolve_text_playlist` | Match parsed text rows against existing catalog songs. |
 | `compile_round` | Create a named round from explicit song IDs or selection criteria. |
+| `music_catalog_page` | One page of the versioned v1 catalog export (same payload as `GET /api/v1/catalog`). |
+| `music_round` | A round in the v1 `MusicRound` shape (same payload as `GET /api/v1/rounds/{id}`). |
 | `rename_round` | Set or clear a round name. |
 | `set_round_owner` | Assign or clear the quizmaster owner for a round. |
 | `share_round` | Share a round with another quizmaster as viewer, editor, or producer via system automation. |
