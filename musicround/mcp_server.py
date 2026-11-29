@@ -12,7 +12,7 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from musicround import create_app
-from musicround.services import automation
+from musicround.services import automation, music_api
 
 
 mcp = FastMCP("Quizzical Beats")
@@ -73,6 +73,10 @@ def find_songs(
     Supports text, tag, year, tempo, preview, usage, and external-ID filters.
     Returns songs with search metadata, facets, suggestions, analytics, and
     cache details for agent workflows.
+
+    Backed by the same ``automation.find_songs`` service as the versioned REST
+    endpoint ``GET /api/v1/songs`` (``musicround.services.music_api``); the
+    response shape of this tool is kept stable for existing MCP clients.
     """
     return _with_app_context(
         automation.find_songs,
@@ -401,7 +405,11 @@ def compile_round(
     user_id: int | None = None,
     visibility: str = "private",
 ) -> dict[str, Any]:
-    """Compile songs into a named quiz round."""
+    """Compile songs into a named quiz round.
+
+    Backed by the same ``automation.create_round`` service as the versioned
+    REST endpoint ``POST /api/v1/rounds``.
+    """
     return _with_app_context(
         automation.create_round,
         name=name,
@@ -412,6 +420,26 @@ def compile_round(
         user_id=user_id,
         visibility=visibility,
     )
+
+
+@mcp.tool()
+def music_catalog_page(
+    scope: str = "all",
+    cursor: str | None = None,
+    limit: int = 500,
+) -> dict[str, Any]:
+    """Return one page of the versioned v1 catalog export (metadata and links only).
+
+    Same payload as REST ``GET /api/v1/catalog``. Pass ``next_cursor`` back as
+    ``cursor`` until it is null. ``scope`` is ``all`` or ``sent_rounds``.
+    """
+    return _with_app_context(music_api.catalog_page, scope=scope, cursor=cursor, limit=limit)
+
+
+@mcp.tool()
+def music_round(round_id: int) -> dict[str, Any]:
+    """Return a round in the versioned v1 ``MusicRound`` shape (REST ``GET /api/v1/rounds/{id}``)."""
+    return _with_app_context(music_api.get_round, round_id)
 
 
 @mcp.tool()

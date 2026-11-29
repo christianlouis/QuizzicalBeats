@@ -543,6 +543,7 @@ def create_app(config=None):
     from musicround.routes.rounds import rounds_bp
     from musicround.routes.generate import generate_bp
     from musicround.routes.api import api_bp
+    from musicround.routes.api_v1 import api_v1_bp
     from musicround.routes.import_routes import import_bp
     from musicround.routes.process import process_bp
     from musicround.routes.deezer_routes import deezer_bp
@@ -556,6 +557,9 @@ def create_app(config=None):
     app.register_blueprint(rounds_bp)
     app.register_blueprint(generate_bp)
     app.register_blueprint(api_bp)
+    # Token-authenticated machine API: no browser session forms, so no CSRF.
+    csrf.exempt(api_v1_bp)
+    app.register_blueprint(api_v1_bp)
     app.register_blueprint(import_bp)
     app.register_blueprint(process_bp)
     app.register_blueprint(deezer_bp)

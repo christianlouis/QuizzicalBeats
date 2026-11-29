@@ -2,6 +2,10 @@
 
 This document provides a comprehensive reference for the Quizzical Beats API endpoints.
 
+!!! tip "Stable integration contract"
+    External clients should use the versioned [Music API v1](music-api-v1.md)
+    (`/api/v1`). The endpoints below are internal to the web UI and may change.
+
 ## Authentication
 
 All API endpoints require authentication unless specified otherwise.

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added the stable, versioned Music API v1 (`/api/v1`) for external clients such
+  as Quizarium: song search, paginated catalog export with ETag/304, building and
+  reading music rounds, playlist links, and an own-use-only snippet MP3 endpoint.
+  Scoped bearer tokens (`songs:read`, `rounds:write`, `audio:read`), per-principal
+  rate limiting, an OpenAPI 3.1 contract at `/api/v1/openapi.json`, contract
+  tests, and the `music_catalog_page` / `music_round` MCP tools sharing the same
+  service layer. The PDF export is frozen for own use.
 - Added a fail-closed trusted catalog ingestion workflow with verified adapters
   for Deezer charts, NDR 2 airplay, ListenBrainz weekly recordings, Official
   Singles, and the Spotify Top 10,000 snapshot. Candidates retain provider IDs,

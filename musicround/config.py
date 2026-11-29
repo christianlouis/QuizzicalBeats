@@ -133,6 +133,21 @@ class Config:
     if not AUTOMATION_TOKEN:
         raise ValueError("AUTOMATION_TOKEN environment variable must be set. Generate a secure token with: python -c 'import secrets; print(secrets.token_urlsafe(32))'")
 
+    # Versioned music API (/api/v1) for external clients such as Quizarium.
+    # MUSIC_API_TOKEN grants metadata access; if unset, MCP_BEARER_TOKEN is used
+    # so the MCP and REST surfaces can share one secret. MUSIC_API_AUDIO_TOKEN is
+    # a separate secret for snippet MP3 access (own use only); leave it unset to
+    # allow audio only for logged-in Quizzical Beats users.
+    MUSIC_API_TOKEN = os.getenv("MUSIC_API_TOKEN")
+    MCP_BEARER_TOKEN = os.getenv("MCP_BEARER_TOKEN")
+    MUSIC_API_AUDIO_TOKEN = os.getenv("MUSIC_API_AUDIO_TOKEN")
+    # Explicit scoped tokens, comma-separated "name|token|scope+scope" entries,
+    # e.g. "quizarium|<secret>|songs:read+rounds:write". Scopes: songs:read,
+    # rounds:write, audio:read. See docs/developer-guide/music-api-v1.md.
+    MUSIC_API_TOKENS = os.getenv("MUSIC_API_TOKENS")
+    MUSIC_API_RATE_LIMIT_PER_MINUTE = _int_from_env("MUSIC_API_RATE_LIMIT_PER_MINUTE", 120)
+    MUSIC_API_TRUST_X_FORWARDED_FOR = os.getenv("MUSIC_API_TRUST_X_FORWARDED_FOR", "False") == "True"
+
     # Reverse proxy settings
     USE_HTTPS = os.getenv("USE_HTTPS", "False") == "True"  # Force HTTPS URL generation
     PREFERRED_URL_SCHEME = os.getenv("PREFERRED_URL_SCHEME", 'https' if USE_HTTPS else 'http')
