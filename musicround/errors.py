@@ -3,9 +3,9 @@ from flask import render_template, request, current_app, jsonify
 from flask_wtf.csrf import CSRFError
 from flask_login import current_user
 import json
+import threading
+import time
 
-# Import the csrf instance from the package
-from musicround import csrf
 
 SENSITIVE_FORM_FIELD_PARTS = (
     'password',
@@ -67,6 +67,45 @@ def redact_sensitive_headers(headers):
         key: REDACTED_VALUE if _is_sensitive_key(key) else value
         for key, value in headers.items()
     }
+
+
+FRIENDLY_ERROR_FIELD_LIMIT = 500
+_FRIENDLY_ERROR_CALLS = {}
+_FRIENDLY_ERROR_LOCK = threading.Lock()
+
+
+def _clip(value, default, limit=FRIENDLY_ERROR_FIELD_LIMIT):
+    """Return ``value`` as a string truncated to ``limit`` characters."""
+    if value is None or value == '':
+        return default
+    return str(value)[:limit]
+
+
+def _friendly_error_rate_limited(app, user_key):
+    """Record a friendly-error call and return True when the user is over the limit.
+
+    Limit and window come from ``FRIENDLY_ERROR_RATE_LIMIT`` (calls) and
+    ``FRIENDLY_ERROR_RATE_WINDOW`` (seconds); defaults are 10 calls per 60 s.
+    The counter is per process, which is enough to stop a single client from
+    burning the OpenAI budget.
+    """
+    max_calls = int(app.config.get('FRIENDLY_ERROR_RATE_LIMIT', 10))
+    window = float(app.config.get('FRIENDLY_ERROR_RATE_WINDOW', 60))
+    if max_calls <= 0:
+        return False
+    now = time.monotonic()
+    with _FRIENDLY_ERROR_LOCK:
+        for key, calls in list(_FRIENDLY_ERROR_CALLS.items()):
+            recent = [stamp for stamp in calls if now - stamp < window]
+            if recent:
+                _FRIENDLY_ERROR_CALLS[key] = recent
+            else:
+                _FRIENDLY_ERROR_CALLS.pop(key, None)
+        calls = _FRIENDLY_ERROR_CALLS.setdefault(str(user_key), [])
+        if len(calls) >= max_calls:
+            return True
+        calls.append(now)
+    return False
 
 
 def generate_friendly_error_message(error_info, app=None):
@@ -169,18 +208,29 @@ def register_error_handlers(app):
     
     # Add endpoint to get friendly error message asynchronously
     @app.route('/api/friendly-error', methods=['POST'])
-    @csrf.exempt  # Exempt this endpoint from CSRF protection
     def get_friendly_error_message():
+        """Return an LLM-generated friendly explanation of an error page.
+
+        Only signed-in users may trigger the LLM call; the request is CSRF
+        protected, rate limited per user and its fields are truncated.
+        """
+        if not current_user.is_authenticated:
+            return jsonify({'success': False, 'message': 'Login required'}), 401
+        if _friendly_error_rate_limited(app, current_user.get_id()):
+            return jsonify({'success': False, 'message': 'Too many requests'}), 429
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                data = {}
             error_info = {
-                'error_type': data.get('error_type', 'Unknown Error'),
-                'error_message': data.get('error_message', 'No specific message available'),
-                'code': data.get('code', 'Unknown')
+                'error_type': _clip(data.get('error_type'), 'Unknown Error'),
+                'error_message': _clip(data.get('error_message'),
+                                       'No specific message available'),
+                'code': _clip(data.get('code'), 'Unknown', limit=16),
             }
-            
+
             friendly_message = generate_friendly_error_message(error_info, app)
-            
+
             if friendly_message:
                 return jsonify({'success': True, 'message': friendly_message})
             else:
@@ -191,7 +241,7 @@ def register_error_handlers(app):
                 'success': False,
                 'message': 'Could not generate a friendly message',
             }), 500
-    
+
     @app.errorhandler(400)
     def bad_request_error(error):
         return handle_error(error, 400, "Bad Request")

@@ -133,6 +133,8 @@ def test_friendly_error_api_hides_internal_exception_details(app, client, monkey
         raise RuntimeError('llm provider token=friendly-secret traceback')
 
     monkeypatch.setattr('musicround.errors.generate_friendly_error_message', fail_friendly_message)
+    _create_user(app, 'friendly_hide_user', 'friendly_hide@example.com')
+    _login(client, 'friendly_hide_user')
 
     response = client.post(
         '/api/friendly-error',

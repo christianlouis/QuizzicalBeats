@@ -17,7 +17,7 @@ from musicround.models import (
     UserPreferences, DeezerAccount,
 )
 from musicround.helpers.utils import get_available_voices, is_safe_url
-from musicround.helpers.auth_helpers import oauth, find_or_create_user, update_oauth_tokens, get_google_user_info, get_authentik_user_info, get_spotify_user_info, get_oauth_redirect_uri
+from musicround.helpers.auth_helpers import oauth, find_or_create_user, update_oauth_tokens, get_google_user_info, get_authentik_user_info, get_spotify_user_info, get_oauth_redirect_uri, signups_allowed
 from musicround.helpers.oauth_status import dropbox_token_status, spotify_token_status, token_notice
 from musicround.helpers.email_helper import send_account_verification_email
 from musicround.helpers.paths import app_data_dir, backup_dir
@@ -473,8 +473,7 @@ def register():
         return redirect(url_for('core.index'))
     
     # Check if new signups are allowed
-    allow_signups = SystemSetting.get('allow_signups', 'true') == 'true'
-    if not allow_signups:
+    if not signups_allowed():
         flash('New user registration is currently disabled.', 'danger')
         return redirect(url_for('users.login'))
     

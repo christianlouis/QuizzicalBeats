@@ -190,18 +190,14 @@ class TestSpotifyLoginCallbackSecurity:
 class TestApiRoutes:
     """Tests for API blueprint routes."""
 
-    def test_list_tags_no_auth_required(self, client):
-        """Test /api/tags is publicly accessible and returns a tags dict."""
+    def test_list_tags_requires_login(self, client):
+        """Test /api/tags is no longer publicly readable."""
         response = client.get('/api/tags')
-        assert response.status_code == 200
-        data = response.get_json()
-        assert 'tags' in data
-        assert isinstance(data['tags'], list)
+        assert response.status_code in (302, 401)
 
     def test_song_detail_unauthenticated_returns_404_or_redirect(self, client):
-        """Test /api/songs/<id> returns 404 for nonexistent song (no auth required)."""
+        """Test /api/songs/<id> is login-gated for anonymous clients."""
         response = client.get('/api/songs/99999')
-        # Song doesn't exist, so should 404; endpoint itself is not auth-gated
         assert response.status_code in (302, 401, 403, 404)
 
     def test_search_songs_unauthenticated_redirects(self, client):

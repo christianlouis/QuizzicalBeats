@@ -46,14 +46,18 @@ def _create_songs(app, count, title_prefix='Round Test Song'):
     ]
 
 
-def _create_round(app, songs_ids, name='Test Round'):
-    """Helper: create a round and return its id."""
+def _create_round(app, songs_ids, name='Test Round', owner=None):
+    """Helper: create a round and return its id.
+
+    Without ``owner`` the round is an ownerless legacy round.
+    """
     with app.app_context():
         round_ = Round(
             name=name,
             round_type='genre',
             round_criteria_used='Rock',
             songs=','.join(str(i) for i in songs_ids),
+            user_id=_user_id(app, owner) if owner else None,
         )
         db.session.add(round_)
         db.session.commit()
@@ -1319,7 +1323,7 @@ class TestRoundDetailRoute:
         """Review route should persist approved state and notes."""
         _login(app, client)
         song_id = _create_song(app, title='Approved Song')
-        round_id = _create_round(app, [song_id], name='Approval Round')
+        round_id = _create_round(app, [song_id], name='Approval Round', owner='roundsuser')
 
         response = client.post(
             f'/rounds/{round_id}/review',
@@ -1351,7 +1355,7 @@ class TestRoundDetailRoute:
         """Sent is system-managed and cannot be selected manually."""
         _login(app, client)
         song_id = _create_song(app, title='Manual Sent Route Song')
-        round_id = _create_round(app, [song_id], name='Manual Sent Route Round')
+        round_id = _create_round(app, [song_id], name='Manual Sent Route Round', owner='roundsuser')
 
         response = client.post(
             f'/rounds/{round_id}/review',
@@ -1451,7 +1455,7 @@ class TestRoundDetailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Broken Song')
         replacement_id = _create_song(app, title='Replacement Song')
-        round_id = _create_round(app, [song_id], name='Repair Round')
+        round_id = _create_round(app, [song_id], name='Repair Round', owner='roundsuser')
         suggestions = {
             'round_id': round_id,
             'position': 1,
@@ -1480,7 +1484,7 @@ class TestRoundDetailRoute:
         """Script routes should connect browser review to automation helpers."""
         _login(app, client)
         song_id = _create_song(app, title='Announcement Song')
-        round_id = _create_round(app, [song_id], name='Announcement Round')
+        round_id = _create_round(app, [song_id], name='Announcement Round', owner='roundsuser')
 
         with patch('musicround.routes.rounds.automation.draft_round_audio_scripts') as draft_scripts:
             response = client.post(
@@ -1529,7 +1533,7 @@ class TestRoundUpdateName:
         """Test updating a round's name."""
         _login(app, client)
         song_id = _create_song(app, title='Name Update Song')
-        round_id = _create_round(app, [song_id], name='Original Name')
+        round_id = _create_round(app, [song_id], name='Original Name', owner='roundsuser')
 
         response = client.post(
             f'/rounds/{round_id}/update-name',
@@ -1556,7 +1560,7 @@ class TestRoundUpdateName:
         """Test updating a round's name to empty clears the name."""
         _login(app, client)
         song_id = _create_song(app, title='Empty Name Song')
-        round_id = _create_round(app, [song_id], name='Has Name')
+        round_id = _create_round(app, [song_id], name='Has Name', owner='roundsuser')
 
         response = client.post(
             f'/rounds/{round_id}/update-name',
@@ -1585,7 +1589,7 @@ class TestRoundUpdateSongs:
         """Test updating songs with same order flashes no-change message."""
         _login(app, client)
         song_id = _create_song(app, title='Song Order Same')
-        round_id = _create_round(app, [song_id])
+        round_id = _create_round(app, [song_id], owner='roundsuser')
 
         with app.app_context():
             round_ = Round.query.get(round_id)
@@ -1608,7 +1612,7 @@ class TestRoundUpdateSongs:
         _login(app, client)
         s1 = _create_song(app, title='Song Order 1')
         s2 = _create_song(app, title='Song Order 2')
-        round_id = _create_round(app, [s1, s2])
+        round_id = _create_round(app, [s1, s2], owner='roundsuser')
 
         new_order = f'{s2},{s1}'
         response = client.post(
@@ -1640,7 +1644,7 @@ class TestRoundDelete:
         """Test deleting an existing round."""
         _login(app, client)
         song_id = _create_song(app, title='Delete Song')
-        round_id = _create_round(app, [song_id], name='Round To Delete')
+        round_id = _create_round(app, [song_id], name='Round To Delete', owner='roundsuser')
 
         response = client.post(f'/rounds/{round_id}/delete')
         assert response.status_code in (200, 302)
@@ -1658,7 +1662,7 @@ class TestRoundDelete:
         """Delete failures should not expose local exception text in JSON or flash."""
         _login(app, client)
         song_id = _create_song(app, title='Delete Failure Song')
-        round_id = _create_round(app, [song_id], name='Round Delete Failure')
+        round_id = _create_round(app, [song_id], name='Round Delete Failure', owner='roundsuser')
 
         with patch('musicround.routes.rounds.os.path.exists', return_value=True), \
                 patch('musicround.routes.rounds.os.remove') as mock_remove:

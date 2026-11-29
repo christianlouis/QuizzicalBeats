@@ -6,6 +6,8 @@ psycopg2-binary>=2.9.9
 requests
 boto3
 pydub
+# pydub imports the stdlib audioop module, which was removed in Python 3.13
+audioop-lts; python_version >= "3.13"
 reportlab
 PyJWT>=2.10.1
 idna>=3.11
