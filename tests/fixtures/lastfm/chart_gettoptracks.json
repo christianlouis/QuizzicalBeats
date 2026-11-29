@@ -1,0 +1,48 @@
+{
+  "tracks": {
+    "track": [
+      {
+        "name": "Bohemian Rhapsody - Remastered 2011",
+        "duration": "355",
+        "playcount": "41234567",
+        "listeners": "2345678",
+        "mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69",
+        "url": "https://www.last.fm/music/Queen/_/Bohemian+Rhapsody+-+Remastered+2011",
+        "streamable": {"#text": "0", "fulltrack": "0"},
+        "artist": {
+          "name": "Queen",
+          "mbid": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3",
+          "url": "https://www.last.fm/music/Queen"
+        },
+        "image": [{"#text": "", "size": "small"}]
+      },
+      {
+        "name": "So What",
+        "duration": "0",
+        "playcount": "9876543",
+        "listeners": "1234567",
+        "mbid": "",
+        "url": "https://www.last.fm/music/P!nk/_/So+What",
+        "streamable": {"#text": "0", "fulltrack": "0"},
+        "artist": {
+          "name": "P!nk",
+          "mbid": "f4d5cc07-3bc9-4836-9b15-88a08359bc63",
+          "url": "https://www.last.fm/music/P!nk"
+        },
+        "image": [{"#text": "", "size": "small"}]
+      },
+      {
+        "name": "Halo",
+        "duration": "261",
+        "playcount": "5000000",
+        "listeners": "900000",
+        "mbid": "not-a-real-mbid",
+        "url": "javascript:alert(1)",
+        "streamable": {"#text": "0", "fulltrack": "0"},
+        "artist": {"name": "Beyoncé", "mbid": "", "url": "https://www.last.fm/music/Beyonc%C3%A9"},
+        "image": [{"#text": "", "size": "small"}]
+      }
+    ],
+    "@attr": {"page": "1", "perPage": "3", "totalPages": "1000", "total": "3000"}
+  }
+}

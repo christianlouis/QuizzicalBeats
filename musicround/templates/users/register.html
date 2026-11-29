@@ -5,9 +5,13 @@
 {% block content %}
 <div class="max-w-md mx-auto my-8 p-6 bg-white rounded-lg shadow-md">
     <h2 class="text-2xl font-bold mb-6 text-navy-800">Create an Account</h2>
+    {% if invite %}
+    <p class="mb-4 text-sm text-gray-600">You were invited to Quizzical Beats. Your account will use the invited email address.</p>
+    {% endif %}
     
     <form method="POST" action="{{ url_for('users.register') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        {% if invite %}<input type="hidden" name="invite_token" value="{{ invite_token }}"/>{% endif %}
         
         <div class="mb-4">
             <label class="block text-gray-700 text-sm font-bold mb-2" for="username">
@@ -22,7 +26,7 @@
                 Email
             </label>
             <input class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" 
-                   id="email" name="email" type="email" placeholder="Enter your email">
+                   id="email" name="email" type="email" placeholder="Enter your email"{% if invite %} value="{{ invite.email }}" readonly{% endif %}>
         </div>
         
         <div class="mb-4">

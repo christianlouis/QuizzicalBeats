@@ -21,6 +21,12 @@ Quizzical Beats supports multiple authentication methods:
 
 ### Local Username/Password
 
+If public registration is closed, ask an administrator for an invitation. Open
+the link from the invitation email, choose a username and password, and your
+account is created with the invited email address. Invitation links work once
+and expire (7 days by default).
+
+
 1. Go to Profile > Change Password
 2. You can:
    - Update your current password

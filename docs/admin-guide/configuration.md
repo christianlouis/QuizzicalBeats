@@ -224,7 +224,26 @@ ENABLE_OAUTH_DEBUG=False
 # admin saves System Settings. Closed by default; the very first account on an
 # empty database can always register so an administrator can be bootstrapped.
 ALLOW_SIGNUPS=False
+
+# Admin invitations (Admin > User Invitations). Invite links are single use,
+# bound to one email address and work even while ALLOW_SIGNUPS is False.
+INVITE_EXPIRY_DAYS=7                 # default lifetime, admins may pick 1-30 days
+INVITE_RATE_LIMIT_ATTEMPTS=10        # invalid invite tokens per client and window
+INVITE_RATE_LIMIT_WINDOW_SECONDS=900
 ```
+
+#### User invitations
+
+With registrations closed, admins invite people from **Admin > User Invitations**:
+
+- Enter the email address, the lifetime in days and optionally *Make administrator*.
+- If SMTP is configured (see Email Configuration), the link is emailed. Otherwise
+  it is shown once on the page to copy; only a SHA-256 hash of the token is stored,
+  so the link cannot be displayed again. Create a new invitation if it is lost.
+- The invitee opens `/users/register?invite=...`; the email field is locked to
+  the invited address, which counts as verified. Each link works once.
+- Pending invitations can be revoked from the same page. Used, revoked and
+  expired links all show the same generic error.
 
 ### Email Configuration
 

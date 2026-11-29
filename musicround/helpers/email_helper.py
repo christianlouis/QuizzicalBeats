@@ -90,6 +90,24 @@ def send_account_verification_email(recipient, username, verification_url):
     )
 
 
+def send_user_invite_email(recipient, invite_url, invited_by=None, expires_at=None):
+    """Send an admin invitation without logging the invite link."""
+    inviter = f" by {invited_by}" if invited_by else ""
+    expiry = f" It expires on {expires_at:%Y-%m-%d %H:%M} UTC." if expires_at else ""
+    return send_email(
+        recipient=recipient,
+        subject="You are invited to Quizzical Beats",
+        body_text=(
+            "Hello,\n\n"
+            f"You have been invited{inviter} to create a Quizzical Beats account.\n"
+            "Use this personal link to register with this email address:\n"
+            f"{invite_url}\n\n"
+            f"The link can be used once.{expiry} "
+            "If you did not expect this invitation, ignore this email."
+        ),
+    )
+
+
 def send_email(recipient, subject, body_text, attachments=None):
     """
     Sends an email with optional attachments.
