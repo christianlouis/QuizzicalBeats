@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Added admin user invitations (Admin > User Invitations): single-use, expiring
+  links bound to an email address that work while public signups are closed.
+  Tokens are stored only as SHA-256 hashes, emailed when SMTP is configured or
+  shown once to the admin otherwise, can be revoked, and invalid tokens are
+  rate limited.
 - Added a fail-closed trusted catalog ingestion workflow with verified adapters
   for Deezer charts, NDR 2 airplay, ListenBrainz weekly recordings, Official
   Singles, and the Spotify Top 10,000 snapshot. Candidates retain provider IDs,

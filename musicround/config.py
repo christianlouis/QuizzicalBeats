@@ -195,6 +195,10 @@ class Config:
     LOGIN_RATE_LIMIT_WINDOW_SECONDS = _int_from_env("LOGIN_RATE_LIMIT_WINDOW_SECONDS", 900)
     AUTOMATION_RATE_LIMIT_ATTEMPTS = _int_from_env("AUTOMATION_RATE_LIMIT_ATTEMPTS", 10)
     AUTOMATION_RATE_LIMIT_WINDOW_SECONDS = _int_from_env("AUTOMATION_RATE_LIMIT_WINDOW_SECONDS", 300)
+    # Admin invitations: default lifetime and throttle for invalid invite tokens.
+    INVITE_EXPIRY_DAYS = _int_from_env("INVITE_EXPIRY_DAYS", 7)
+    INVITE_RATE_LIMIT_ATTEMPTS = _int_from_env("INVITE_RATE_LIMIT_ATTEMPTS", 10)
+    INVITE_RATE_LIMIT_WINDOW_SECONDS = _int_from_env("INVITE_RATE_LIMIT_WINDOW_SECONDS", 900)
     
     # Static OAuth URL configuration (for production environments)
     STATIC_OAUTH_URLS = os.getenv("STATIC_OAUTH_URLS", "False") == "True"
