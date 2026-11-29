@@ -12,6 +12,22 @@ from musicround.helpers.logging_utils import oauth_token_log_summary
 # Initialize OAuth object
 oauth = OAuth()
 
+
+def signups_allowed():
+    """Return whether new accounts may be created (local registration and OAuth).
+
+    The admin setting ``allow_signups`` wins when it has been saved. Otherwise the
+    ``ALLOW_SIGNUPS`` config default applies, which is closed by default. A fresh
+    install without any user account always allows the first signup so that an
+    administrator can be bootstrapped.
+    """
+    from musicround.models import SystemSetting, User
+
+    default = 'true' if current_app.config.get('ALLOW_SIGNUPS', False) else 'false'
+    if SystemSetting.get('allow_signups', default) == 'true':
+        return True
+    return User.query.first() is None
+
 def init_oauth(app):
     """
     Initialize OAuth with the Flask app and register providers
@@ -254,10 +270,7 @@ def find_or_create_user(user_info, auth_provider):
     # If user still not found, check if new signups are allowed before creating
     if user is None:
         # Check system setting if new signups are allowed
-        from musicround.models import SystemSetting
-        allow_signups = SystemSetting.get('allow_signups', 'true') == 'true'
-        
-        if not allow_signups:
+        if not signups_allowed():
             current_app.logger.warning(f"OAuth signup attempted for {auth_provider} but new signups are disabled")
             return None
             

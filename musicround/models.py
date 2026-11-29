@@ -443,7 +443,8 @@ class RoundAccessEvent(db.Model):
         db.Index('idx_round_access_event_target', 'target_user_id', 'created_at'),
     )
 
-    round = db.relationship('Round', backref=db.backref('access_events', lazy='dynamic'))
+    round = db.relationship('Round', backref=db.backref('access_events', lazy='dynamic',
+                                                         cascade='all, delete-orphan'))
     actor = db.relationship('User', foreign_keys=[actor_user_id])
     target_user = db.relationship('User', foreign_keys=[target_user_id])
 

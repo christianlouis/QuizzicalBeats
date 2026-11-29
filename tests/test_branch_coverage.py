@@ -47,6 +47,7 @@ class TestRegisterValidation:
 
     def test_register_duplicate_username(self, app, client):
         """Test that registration fails when username already exists."""
+        app.config['ALLOW_SIGNUPS'] = True  # signups are closed by default
         with app.app_context():
             user = User(username='existing_user', email='existing@example.com')
             user.password = 'ExistingPass123!'
@@ -63,6 +64,7 @@ class TestRegisterValidation:
 
     def test_register_duplicate_email(self, app, client):
         """Test that registration fails when email already exists."""
+        app.config['ALLOW_SIGNUPS'] = True  # signups are closed by default
         with app.app_context():
             user = User(username='uniqueusername', email='dup@example.com')
             user.password = 'UniquePass123!'
@@ -164,7 +166,9 @@ class TestRoundsExtended:
             song = Song(title='Empty Order Song', artist='A', genre='Rock')
             db.session.add(song)
             db.session.commit()
-            round_ = Round(round_type='genre', round_criteria_used='Rock', songs=str(song.id))
+            owner = User.query.filter_by(username='roundext').one()
+            round_ = Round(round_type='genre', round_criteria_used='Rock', songs=str(song.id),
+                           user_id=owner.id)
             db.session.add(round_)
             db.session.commit()
             round_id = round_.id

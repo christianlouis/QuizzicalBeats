@@ -199,6 +199,12 @@ class Config:
     # Static OAuth URL configuration (for production environments)
     STATIC_OAUTH_URLS = os.getenv("STATIC_OAUTH_URLS", "False") == "True"
     ENABLE_OAUTH_DEBUG = os.getenv("ENABLE_OAUTH_DEBUG", "False") == "True"
+    # Default for the admin "Allow New User Registrations" setting (local and OAuth).
+    # Closed by default; admins can open registrations in System Settings.
+    ALLOW_SIGNUPS = os.getenv("ALLOW_SIGNUPS", "False").strip().lower() in ("1", "true", "yes")
+    # Per-user rate limit for /api/friendly-error (LLM-backed error explanations).
+    FRIENDLY_ERROR_RATE_LIMIT = _int_from_env("FRIENDLY_ERROR_RATE_LIMIT", 10)
+    FRIENDLY_ERROR_RATE_WINDOW = _int_from_env("FRIENDLY_ERROR_RATE_WINDOW", 60)
     OAUTH_SPOTIFY_AUTH_URL = os.getenv("OAUTH_SPOTIFY_AUTH_URL")
     OAUTH_SPOTIFY_LINK_URL = os.getenv("OAUTH_SPOTIFY_LINK_URL")
     OAUTH_GOOGLE_URL = os.getenv("OAUTH_GOOGLE_URL")

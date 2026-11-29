@@ -279,10 +279,15 @@ def _can_view_round(round_obj):
 
 
 def _can_operate_owned_round(round_obj):
+    """Return whether the user may edit/delete/review a round as its owner.
+
+    Ownerless legacy rounds stay visible, commentable and exportable for every
+    signed-in user, but only administrators may edit, review or delete them.
+    """
     if current_user.is_admin:
         return True
     if round_obj.user_id is None:
-        return True
+        return False
     return round_obj.user_id == current_user.id
 
 
@@ -307,14 +312,14 @@ def _can_review_round(round_obj):
 
 
 def _can_comment_round(round_obj):
-    if _can_operate_owned_round(round_obj):
+    if _can_operate_owned_round(round_obj) or round_obj.user_id is None:
         return True
     share = _current_user_round_share(round_obj)
     return bool(share and share.role in ROUND_SHARE_COMMENT_ROLES)
 
 
 def _can_produce_round(round_obj):
-    if _can_operate_owned_round(round_obj):
+    if _can_operate_owned_round(round_obj) or round_obj.user_id is None:
         return True
     share = _current_user_round_share(round_obj)
     return bool(share and share.role in ROUND_SHARE_PRODUCE_ROLES)
