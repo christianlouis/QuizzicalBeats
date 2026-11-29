@@ -4,6 +4,7 @@ from flask_login import UserMixin
 from sqlalchemy.orm import validates
 from werkzeug.security import generate_password_hash, check_password_hash
 import uuid
+import json
 
 # User-Role association table for many-to-many relationship
 user_roles = db.Table('user_roles',
@@ -747,6 +748,22 @@ class SeedSourceCandidate(db.Model):
 
     seed_source = db.relationship('SeedSource', back_populates='candidates')
     seed_source_run = db.relationship('SeedSourceRun', back_populates='candidates')
+
+    EVIDENCE_KEYS = (
+        'lastfm_chart', 'lastfm_tag', 'lastfm_listeners', 'lastfm_playcount',
+        'lastfm_url', 'resolution_state',
+    )
+
+    @property
+    def source_evidence(self):
+        """Return display-safe source evidence (listeners, tag, resolution state)."""
+        try:
+            data = json.loads(self.raw_metadata or '{}')
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {key: data[key] for key in self.EVIDENCE_KEYS if data.get(key) is not None}
 
     def __repr__(self):
         return (

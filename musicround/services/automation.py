@@ -22,7 +22,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
-from flask import current_app
+from flask import current_app, has_app_context
 from flask_login import login_user, logout_user
 from pydub import AudioSegment
 from sqlalchemy import func
@@ -42,6 +42,7 @@ from musicround.helpers.database_config import (
 )
 from musicround.helpers.email_helper import send_email
 from musicround.helpers.import_helper import ImportHelper
+from musicround.helpers import lastfm_charts
 from musicround.helpers.metadata import get_deezer_track_metadata, normalize_deezer_rank
 from musicround.helpers.omdb import OmdbError, omdb_catalog_status, search_omdb_catalog
 from musicround.helpers.spotify_archive import (
@@ -251,6 +252,38 @@ DEFAULT_SEED_SOURCE_DEFINITIONS = [
         "active": False,
     },
     {
+        "name": "Last.fm Global Top Tracks",
+        "source_type": "chart",
+        "provider": "lastfm",
+        "url": "https://ws.audioscrobbler.com/2.0/?method=chart.gettoptracks&limit=100",
+        "cadence": "weekly",
+        "priority": 81,
+        "notes": (
+            "Listener and playcount signal from the official Last.fm API. Listener counts "
+            "stay a raw source score; requires LASTFM_API_KEY and recording resolution."
+        ),
+        "active": False,
+    },
+    *[
+        {
+            "name": f"Last.fm Top Tracks: {tag}",
+            "source_type": "chart",
+            "provider": "lastfm",
+            "url": (
+                "https://ws.audioscrobbler.com/2.0/"
+                f"?method=tag.gettoptracks&tag={tag}&limit=100"
+            ),
+            "cadence": "weekly",
+            "priority": 82,
+            "notes": (
+                f"Curated Last.fm tag chart for '{tag}' themes. Rank is within the tag chart; "
+                "requires LASTFM_API_KEY and recording resolution."
+            ),
+            "active": False,
+        }
+        for tag in ("80s", "90s", "rock", "metal", "schlager")
+    ],
+    {
         "name": "OMDB Lite Catalog",
         "source_type": "curated",
         "provider": "omdb",
@@ -326,7 +359,29 @@ def seed_source_capability(provider: str | None, url: str | None = None) -> dict
         return {"refreshable": True, "status": "verified", "detail": VERIFIED_SEED_SOURCE_PROVIDERS[normalized]}
     if normalized == "omdb":
         return {"refreshable": False, "status": "query_only", "detail": "Available only through a specific catalog search"}
+    if normalized == "lastfm":
+        return _lastfm_capability(url)
     return {"refreshable": False, "status": "unsupported", "detail": "No verified parser for the current source page"}
+
+
+def _lastfm_capability(url: str | None) -> dict[str, Any]:
+    """Report whether a Last.fm source is a valid chart and has an API key configured."""
+    try:
+        chart = lastfm_charts.parse_lastfm_source_url(url)
+    except lastfm_charts.LastfmChartError as exc:
+        return {"refreshable": False, "status": "unsupported", "detail": str(exc).rstrip(".")}
+    if not has_app_context() or not current_app.config.get("LASTFM_API_KEY"):
+        return {
+            "refreshable": False,
+            "status": "needs_credentials",
+            "detail": "Requires LASTFM_API_KEY before Last.fm charts can be read",
+        }
+    scope = f"tag '{chart['tag']}'" if chart["tag"] else "global chart"
+    return {
+        "refreshable": True,
+        "status": "verified",
+        "detail": f"Official Last.fm API ({scope}), one cached call per read",
+    }
 
 
 def _round_song_ids(round_obj: Round) -> list[int]:
@@ -3625,6 +3680,83 @@ def _seed_source_candidates_from_listenbrainz(
     return candidates
 
 
+def _seed_source_candidates_from_lastfm(
+    payload: Any,
+    limit: int,
+    tag: str | None = None,
+) -> list[dict[str, Any]]:
+    """Parse Last.fm top tracks into review-only candidates with listener evidence.
+
+    Listener counts become the raw ``source_score``; ``popularity`` stays empty until a
+    provider (Deezer/Spotify) resolution supplies the catalog's own 0-100 score.
+    """
+    try:
+        parsed = lastfm_charts.parse_lastfm_tracks(payload, limit, tag=tag)
+    except lastfm_charts.LastfmChartError as exc:
+        raise AutomationError(f"Last.fm {exc.kind}: {exc}") from exc
+    chart_tag = parsed["tag"] if parsed["tag_allowed"] else None
+    candidates = []
+    for row in parsed["rows"]:
+        issues = ["provider_identity_requires_resolution"]
+        if not row["track_mbid"]:
+            issues.append("missing_mbid")
+        if parsed["tag"]:
+            issues.append("lastfm_tag_signal" if chart_tag else "lastfm_tag_not_allowlisted")
+        candidate = _playlist_candidate(
+            row["rank"],
+            f"{row['artist']} - {row['title']}",
+            row["title"],
+            row["artist"],
+            issues=issues,
+        )
+        if not candidate:
+            continue
+        candidate.update({
+            "recording_mbid": row["track_mbid"],
+            "source_rank": row["rank"],
+            "source_score": row["listeners"],
+            "popularity": None,
+            "duration_seconds": row["duration_seconds"],
+            "lastfm_chart": "tag" if parsed["tag"] else "global",
+            "lastfm_tag": chart_tag,
+            "lastfm_listeners": row["listeners"],
+            "lastfm_playcount": row["playcount"],
+            "lastfm_url": row["url"],
+            "lastfm_artist_mbid": row["artist_mbid"],
+            "lastfm_artist_url": row["artist_url"],
+            "resolution_state": "pending",
+        })
+        candidates.append(candidate)
+    return candidates
+
+
+def _lastfm_candidates(source: SeedSource, limit: int, timeout_seconds: float) -> dict[str, Any]:
+    """Read one configured Last.fm chart through the official API."""
+    try:
+        chart = lastfm_charts.parse_lastfm_source_url(source.url)
+        payload = lastfm_charts.fetch_lastfm_chart(
+            current_app.config.get("LASTFM_API_KEY"),
+            chart["method"],
+            tag=chart["tag"],
+            limit=min(limit, chart["limit"]),
+            timeout_seconds=timeout_seconds,
+        )
+    except lastfm_charts.LastfmChartError as exc:
+        raise AutomationError(f"Last.fm {exc.kind}: {exc}") from exc
+    candidates = _seed_source_candidates_from_lastfm(payload, limit, tag=chart["tag"])
+    return {
+        "count": len(candidates),
+        "candidates": candidates,
+        "low_confidence_count": len(candidates),
+        "low_confidence": candidates,
+        "ready_for_import": False,
+        "hints": [
+            "Last.fm listener counts are a raw source score, not QB popularity.",
+            "Resolve each candidate to a Deezer/Spotify recording before approval.",
+        ],
+    }
+
+
 def _parse_seed_source_payload(
     text: str,
     content_type: str | None,
@@ -3640,6 +3772,16 @@ def _parse_seed_source_payload(
                 candidates = _seed_source_candidates_from_deezer_chart(payload, limit)
             elif normalized_provider == "listenbrainz":
                 candidates = _seed_source_candidates_from_listenbrainz(payload, limit)
+            elif normalized_provider == "lastfm":
+                candidates = _seed_source_candidates_from_lastfm(payload, limit)
+                return {
+                    "count": len(candidates),
+                    "candidates": candidates,
+                    "low_confidence_count": len(candidates),
+                    "low_confidence": candidates,
+                    "ready_for_import": False,
+                    "hints": ["Last.fm listener counts are a raw source score, not QB popularity."],
+                }
             else:
                 candidates = _seed_source_candidates_from_json_payload(payload, limit)
         except json.JSONDecodeError:
@@ -3743,6 +3885,8 @@ def fetch_seed_source_candidates(
             raise AutomationError(capability["detail"] + ".")
         if source.provider == "omdb" and not payload_text:
             parsed = _omdb_candidates(query or "", limit)
+        elif source.provider == "lastfm" and not payload_text:
+            parsed = _lastfm_candidates(source, limit, timeout_seconds)
         else:
             if not payload_text:
                 if not source.url:
@@ -3998,6 +4142,147 @@ def _resolve_candidate_with_deezer(candidate: SeedSourceCandidate) -> dict[str, 
     return match
 
 
+LASTFM_DURATION_TOLERANCE_SECONDS = 15
+
+
+def _candidate_raw_metadata(candidate: SeedSourceCandidate) -> dict[str, Any]:
+    if not candidate.raw_metadata:
+        return {}
+    try:
+        value = json.loads(candidate.raw_metadata)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _lastfm_artist_matches(artist_names: Sequence[str], provider_artist: str | None) -> bool:
+    """Match a provider artist against Last.fm text plus MusicBrainz aliases only."""
+    provider_identity = lastfm_charts.fold_identity(provider_artist)
+    if not provider_identity:
+        return False
+    for name in artist_names:
+        if lastfm_charts.fold_identity(name) == provider_identity:
+            return True
+        if _candidate_artist_matches(name, provider_artist):
+            return True
+    return False
+
+
+def _lastfm_row_matches(
+    row: Any,
+    title_identities: set[str],
+    artist_names: Sequence[str],
+    duration_seconds: int | None,
+) -> bool:
+    if not isinstance(row, dict) or row.get("error") or not row.get("id"):
+        return False
+    row_artist = row.get("artist") if isinstance(row.get("artist"), dict) else {}
+    if lastfm_charts.title_identity(row.get("title")) not in title_identities:
+        return False
+    if not _lastfm_artist_matches(artist_names, row_artist.get("name")):
+        return False
+    if duration_seconds and row.get("duration"):
+        try:
+            delta = abs(int(row["duration"]) - int(duration_seconds))
+            if delta > LASTFM_DURATION_TOLERANCE_SECONDS:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
+    """Resolve a Last.fm row to one Deezer recording without guessing.
+
+    Order: MusicBrainz recording MBID -> ISRC -> Deezer ISRC lookup; otherwise an
+    exact Deezer title/artist search where artist aliases come only from
+    MusicBrainz and remaster suffixes are the only ignored title difference.
+    Unresolved candidates keep ``review_status='pending'`` and no provider ID, so
+    they cannot be approved.
+    """
+    deezer_client = current_app.config.get("deezer")
+    if not deezer_client:
+        raise AutomationError("Deezer candidate resolution is not configured.")
+    evidence = _candidate_raw_metadata(candidate)
+    artist_names = [candidate.artist] if candidate.artist else []
+    title_identities = {lastfm_charts.title_identity(candidate.title)}
+    duration = candidate.duration_seconds
+    resolution: dict[str, Any] = {"state": "unresolved", "method": None}
+
+    recording = None
+    if candidate.recording_mbid:
+        recording = lastfm_charts.musicbrainz_recording(candidate.recording_mbid)
+        resolution["musicbrainz_recording"] = "found" if recording else "not_found"
+    if recording:
+        artist_names.extend(recording["artist_names"])
+        if recording["title"]:
+            title_identities.add(lastfm_charts.title_identity(recording["title"]))
+        duration = duration or recording["length_seconds"]
+    artist_mbid = lastfm_charts.valid_mbid(evidence.get("lastfm_artist_mbid"))
+    if artist_mbid:
+        aliases = lastfm_charts.musicbrainz_artist_aliases(artist_mbid)
+        artist_names.extend(aliases)
+        resolution["musicbrainz_artist_aliases"] = len(aliases)
+
+    match = None
+    for isrc in (recording or {}).get("isrcs", [])[:3]:
+        normalized_isrc = _normalize_provider_isrc(isrc)
+        if not normalized_isrc:
+            continue
+        # pylint: disable-next=protected-access
+        row = deezer_client._make_request(f"track/isrc:{normalized_isrc}")
+        if _lastfm_row_matches(row, title_identities, artist_names, duration):
+            match = row
+            resolution["method"] = "musicbrainz_isrc"
+            break
+
+    if match is None and candidate.artist and candidate.title:
+        query = (
+            f'artist:"{candidate.artist}" '
+            f'track:"{lastfm_charts.base_title(candidate.title)}"'
+        )
+        rows = [
+            row for row in deezer_client.search_tracks(query, limit=10) or []
+            if _lastfm_row_matches(row, title_identities, artist_names, duration)
+        ]
+        detailed = []
+        for row in sorted(rows, key=lambda item: int(item.get("rank") or 0), reverse=True)[:3]:
+            detail = row if row.get("isrc") else deezer_client.get_track(row["id"])
+            if _lastfm_row_matches(detail, title_identities, artist_names, duration):
+                detailed.append(detail)
+        if detailed:
+            match = max(detailed, key=lambda item: int(item.get("rank") or 0))
+            resolution["method"] = "deezer_exact_text"
+            resolution["alternatives"] = len(detailed) - 1
+
+    if match is None:
+        evidence["resolution_state"] = "unresolved"
+        evidence["lastfm_resolution"] = resolution
+        candidate.raw_metadata = json.dumps(evidence, sort_keys=True, ensure_ascii=True)
+        candidate.needs_review = True
+        candidate.review_status = "pending"
+        db.session.commit()
+        raise AutomationError(
+            "No exact Deezer recording was found for this Last.fm row; it stays pending."
+        )
+
+    album = match.get("album") if isinstance(match.get("album"), dict) else {}
+    candidate.deezer_id = str(match["id"])
+    candidate.isrc = _normalize_provider_isrc(match.get("isrc")) or candidate.isrc
+    candidate.album_name = str(album.get("title") or "").strip() or candidate.album_name
+    if match.get("duration") is not None:
+        candidate.duration_seconds = max(0, int(match["duration"]))
+    normalized_popularity = normalize_deezer_rank(match.get("rank"))
+    if normalized_popularity is not None:
+        candidate.popularity = normalized_popularity
+    resolution["state"] = "resolved"
+    resolution["deezer_id"] = candidate.deezer_id
+    evidence["resolution_state"] = "resolved"
+    evidence["lastfm_resolution"] = resolution
+    candidate.raw_metadata = json.dumps(evidence, sort_keys=True, ensure_ascii=True)
+    return match
+
+
 def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
     """Resolve one candidate through Deezer, then exact offline Spotify ISRC lookup."""
     candidate = db.session.get(SeedSourceCandidate, candidate_id)
@@ -4006,7 +4291,10 @@ def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
     if candidate.spotify_id:
         return {"resolved": True, "candidate": _seed_source_candidate_summary(candidate)}
 
-    deezer_match = _resolve_candidate_with_deezer(candidate)
+    if candidate.seed_source and candidate.seed_source.provider == "lastfm":
+        deezer_match = _resolve_lastfm_candidate(candidate)
+    else:
+        deezer_match = _resolve_candidate_with_deezer(candidate)
     archive = {"results": [], "snapshot": None, "query_mode": None}
     if candidate.isrc:
         try:
@@ -4085,7 +4373,16 @@ def _candidate_signal_tags(candidate: SeedSourceCandidate, song: Song) -> list[s
     country = country_by_provider.get(candidate.seed_source.provider)
     if country:
         tags.append(f"country:{country}")
-    if candidate.source_rank:
+    lastfm_tag = None
+    if candidate.seed_source.provider == "lastfm":
+        evidence = _candidate_raw_metadata(candidate)
+        lastfm_tag = lastfm_charts.normalize_tag(evidence.get("lastfm_tag")) or None
+        if lastfm_tag in lastfm_charts.LASTFM_ALLOWED_TAGS:
+            tags.append(f"lastfm-tag:{lastfm_tag}")
+        if evidence.get("lastfm_listeners"):
+            tags.append("signal:listeners")
+    # A rank inside a Last.fm tag chart is not a mainstream chart position.
+    if candidate.source_rank and not lastfm_tag:
         if candidate.source_rank <= 10:
             tags.append("chart:top-10")
         if candidate.source_rank <= 40:

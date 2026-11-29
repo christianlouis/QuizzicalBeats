@@ -1,0 +1,21 @@
+{
+  "tracks": {
+    "track": [
+      {
+        "name": "Smells Like Teen Spirit",
+        "duration": "301",
+        "mbid": "",
+        "url": "https://www.last.fm/music/Nirvana/_/Smells+Like+Teen+Spirit",
+        "streamable": {"#text": "0", "fulltrack": "0"},
+        "artist": {
+          "name": "Nirvana",
+          "mbid": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+          "url": "https://www.last.fm/music/Nirvana"
+        },
+        "image": [{"#text": "", "size": "small"}],
+        "@attr": {"rank": "1"}
+      }
+    ],
+    "@attr": {"tag": "rock", "page": "1", "perPage": "1", "totalPages": "1000", "total": "1000"}
+  }
+}
