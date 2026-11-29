@@ -135,6 +135,7 @@ def _safe_deezer_import_error(item_type):
 
 
 @deezer_bp.route('/deezer-search', methods=['GET'])
+@login_required
 def deezer_search():
     """Display Deezer search form"""
     return render_template('service_search.html',
@@ -147,6 +148,7 @@ def deezer_search():
                          url_placeholder='https://www.deezer.com/...')
 
 @deezer_bp.route('/deezer-search-results', methods=['POST'])
+@login_required
 def deezer_search_results():
     """Search for tracks, albums, and playlists on Deezer"""
     search_term = request.form['search_term']
@@ -217,6 +219,7 @@ def deezer_search_results():
         return redirect(url_for('deezer.deezer_search'))
 
 @deezer_bp.route('/import-deezer-track', methods=['GET'])
+@login_required
 def import_deezer_track():
     """Display form to import a single track from Deezer"""
     return render_template('service_import.html',
@@ -229,6 +232,7 @@ def import_deezer_track():
                          back_url=url_for('deezer.deezer_search'))
 
 @deezer_bp.route('/import-deezer-track-result', methods=['POST'])
+@login_required
 def import_deezer_track_result():
     """Process the import of a single track from Deezer using the unified ImportHelper"""
     track_id = request.form['track_id']
@@ -252,6 +256,7 @@ def import_deezer_track_result_helper(track_id):
     return result['imported_count'] > 0
 
 @deezer_bp.route('/import-deezer-playlist', methods=['GET', 'POST'])
+@login_required
 def import_deezer_playlist():
     """Display form to import all tracks from a Deezer playlist"""
     if request.method == 'POST':
@@ -283,6 +288,7 @@ def import_deezer_playlist():
                          back_url=url_for('deezer.deezer_search'))
 
 @deezer_bp.route('/import-deezer-playlist-result', methods=['POST'])
+@login_required
 def import_deezer_playlist_result():
     """Process the import of all tracks from a Deezer playlist using the unified ImportHelper"""
     playlist_id = request.form['playlist_id']
@@ -302,6 +308,7 @@ def import_deezer_playlist_result():
     return redirect(url_for('core.view_songs'))
 
 @deezer_bp.route('/import-deezer-album', methods=['GET'])
+@login_required
 def import_deezer_album():
     """Display form to import all tracks from a Deezer album"""
     return render_template('service_import.html',
@@ -314,6 +321,7 @@ def import_deezer_album():
                          back_url=url_for('deezer.deezer_search'))
 
 @deezer_bp.route('/import-deezer-album-result', methods=['POST'])
+@login_required
 def import_deezer_album_result():
     """Process the import of all tracks from a Deezer album using the unified ImportHelper"""
     album_id = request.form['album_id']
@@ -333,6 +341,7 @@ def import_deezer_album_result():
     return redirect(url_for('core.view_songs'))
 
 @deezer_bp.route('/browse-deezer-playlists')
+@login_required
 def browse_deezer_playlists():
     """Browse popular playlists on Deezer"""
     deezer_client = current_app.config['deezer']
