@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from musicround import db
 from flask_login import UserMixin
 from sqlalchemy.orm import validates
@@ -561,6 +561,52 @@ class PlannedQuizRound(db.Model):
             f"PlannedQuizRound(id={self.id}, quiz_date='{self.quiz_date}', "
             f"status='{self.status}')"
         )
+
+
+def utc_now_naive():
+    """Current UTC time as a naive datetime (matching the existing DateTime columns)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class UserInvite(db.Model):
+    """Admin-issued, single-use invitation to register a local account.
+
+    Only a SHA-256 hash of the random invite token is stored; the plain token
+    exists solely in the invite link that is emailed or shown once to the admin.
+    """
+    __tablename__ = 'user_invite'
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(120), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    grant_admin = db.Column(db.Boolean, nullable=False, default=False)
+    created_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now_naive)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    emailed_at = db.Column(db.DateTime, nullable=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    used_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+
+    created_by = db.relationship('User', foreign_keys=[created_by_id])
+    used_by = db.relationship('User', foreign_keys=[used_by_id])
+
+    @property
+    def status(self):
+        if self.used_at:
+            return 'used'
+        if self.revoked_at:
+            return 'revoked'
+        if self.expires_at and self.expires_at <= utc_now_naive():
+            return 'expired'
+        return 'pending'
+
+    @property
+    def is_pending(self):
+        return self.status == 'pending'
+
+    def __repr__(self):
+        return f"UserInvite(id={self.id}, email='{self.email}', status='{self.status}')"
 
 
 class SystemSetting(db.Model):

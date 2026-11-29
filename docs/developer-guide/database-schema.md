@@ -360,6 +360,25 @@ or scheduled export exists.
 - `idx_planned_quiz_round_quizmaster_date` supports per-quizmaster planning
   views.
 
+### UserInvite
+
+The `user_invite` table stores admin-issued, single-use registration invitations.
+The plain token only exists in the invite link; the table keeps its SHA-256 hash.
+
+| Column        | Type        | Description                                        |
+|---------------|-------------|----------------------------------------------------|
+| id            | Integer     | Primary key                                        |
+| email         | String(120) | Invited address (lower-case); registration is locked to it |
+| token_hash    | String(64)  | Unique SHA-256 hex digest of the invite token      |
+| grant_admin   | Boolean     | Whether the new account becomes an administrator   |
+| created_by_id | Integer     | Foreign key to the inviting User (nullable)        |
+| created_at    | DateTime    | Creation timestamp (UTC)                           |
+| expires_at    | DateTime    | Expiry timestamp (UTC)                             |
+| emailed_at    | DateTime    | When the invite email was sent, if it was          |
+| used_at       | DateTime    | When the invite was accepted                       |
+| used_by_id    | Integer     | Foreign key to the User created from the invite    |
+| revoked_at    | DateTime    | When an admin revoked the invite                   |
+
 ### SystemSetting
 
 The `SystemSetting` table stores application-wide settings.

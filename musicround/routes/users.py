@@ -14,12 +14,24 @@ from sqlalchemy.exc import IntegrityError
 
 from musicround.models import (
     db, User, Role, SeedSource, SeedSourceCandidate, SeedSourceRun, SystemSetting,
-    UserPreferences, DeezerAccount,
+    UserPreferences, DeezerAccount, UserInvite, utc_now_naive,
 )
 from musicround.helpers.utils import get_available_voices, is_safe_url
 from musicround.helpers.auth_helpers import oauth, find_or_create_user, update_oauth_tokens, get_google_user_info, get_authentik_user_info, get_spotify_user_info, get_oauth_redirect_uri, signups_allowed
 from musicround.helpers.oauth_status import dropbox_token_status, spotify_token_status, token_notice
-from musicround.helpers.email_helper import send_account_verification_email
+from musicround.helpers.email_helper import (
+    email_configuration_status,
+    send_account_verification_email,
+    send_user_invite_email,
+)
+from musicround.helpers.invites import (
+    claim_invite,
+    create_invite,
+    find_valid_invite,
+    invite_expiry_days,
+    normalize_email,
+    revoke_invite,
+)
 from musicround.helpers.paths import app_data_dir, backup_dir
 from musicround.helpers.service_health import artifact_storage_service_health
 from musicround.helpers.spotify_helper import (
@@ -32,6 +44,7 @@ from musicround.services.automation import AutomationError
 users_bp = Blueprint('users', __name__, url_prefix='/users')
 _LOGIN_FAILURES = {}
 _AUTOMATION_FAILURES = {}
+_INVITE_FAILURES = {}
 
 
 def _get_or_create_user_preferences(user: User) -> UserPreferences:
@@ -466,58 +479,115 @@ def update_dropbox_export_path():
     flash('Dropbox export path updated successfully', 'success')
     return redirect(url_for('users.profile'))
 
+INVALID_INVITE_MESSAGE = 'This invitation link is invalid or has expired.'
+
+
+def _invite_rate_limit_key():
+    return f"invite:{_client_rate_limit_id()}"
+
+
+def _resolve_invite_token(token):
+    """Look up an invite token, throttling repeated invalid attempts per client.
+
+    Returns ``(invite, error_response)``; exactly one of them is not None.
+    """
+    key = _invite_rate_limit_key()
+    max_attempts = current_app.config.get('INVITE_RATE_LIMIT_ATTEMPTS', 10)
+    window_seconds = current_app.config.get('INVITE_RATE_LIMIT_WINDOW_SECONDS', 900)
+    if _rate_limited(_INVITE_FAILURES, key, max_attempts, window_seconds):
+        flash('Too many invalid invitation attempts. Please try again later.', 'danger')
+        oauth_providers = {
+            'google': bool(current_app.config.get('GOOGLE_CLIENT_ID')),
+            'authentik': bool(current_app.config.get('AUTHENTIK_CLIENT_ID')),
+        }
+        return None, (render_template('users/login.html', oauth_providers=oauth_providers), 429)
+    invite = find_valid_invite(token)
+    if invite is None:
+        _record_rate_limit_failure(_INVITE_FAILURES, key, window_seconds)
+        flash(INVALID_INVITE_MESSAGE, 'danger')
+        return None, redirect(url_for('users.login'))
+    return invite, None
+
+
 @users_bp.route('/register', methods=['GET', 'POST'])
 def register():
-    """Register a new user"""
+    """Register a new user, either via open signups or an admin invitation."""
     if current_user.is_authenticated:
         return redirect(url_for('core.index'))
-    
-    # Check if new signups are allowed
-    if not signups_allowed():
+
+    invite = None
+    invite_token = (request.form.get('invite_token') or request.args.get('invite') or '').strip()
+    if invite_token:
+        invite, error_response = _resolve_invite_token(invite_token)
+        if error_response is not None:
+            return error_response
+    elif not signups_allowed():
         flash('New user registration is currently disabled.', 'danger')
         return redirect(url_for('users.login'))
-    
+
+    def render_form():
+        return render_template(
+            'users/register.html',
+            invite=invite,
+            invite_token=invite_token if invite else None,
+        )
+
     if request.method == 'POST':
         username = request.form.get('username')
-        email = request.form.get('email')
+        email = invite.email if invite else request.form.get('email')
         password = request.form.get('password')
         confirm_password = request.form.get('confirm_password')
         first_name = request.form.get('first_name')
         last_name = request.form.get('last_name')
-        
+
         # Validate the form data
         if not username or not email or not password or not confirm_password:
             flash('All fields are required', 'danger')
-            return render_template('users/register.html')
-        
+            return render_form()
+
         if password != confirm_password:
             flash('Passwords do not match', 'danger')
-            return render_template('users/register.html')
-        
+            return render_form()
+
         # Check if username or email already exists
         if User.query.filter_by(username=username).first():
             flash('Username already exists', 'danger')
-            return render_template('users/register.html')
-        
-        if User.query.filter_by(email=email).first():
+            return render_form()
+
+        if User.query.filter(db.func.lower(User.email) == email.strip().lower()).first():
             flash('Email already registered', 'danger')
-            return render_template('users/register.html')
-        
+            return render_form()
+
         # Create new user
         try:
+            now = datetime.now()
             new_user = User(
                 username=username,
                 email=email,
                 password_hash=generate_password_hash(password),
                 first_name=first_name,
                 last_name=last_name,
-                created_at=datetime.now(),
-                last_login=datetime.now()
+                created_at=now,
+                last_login=now,
             )
+            if invite:
+                # The admin vouched for this address; the invite link proves receipt.
+                new_user.email_verified_at = now
+                new_user.is_admin = bool(invite.grant_admin)
             db.session.add(new_user)
+            db.session.flush()
+            if invite and not claim_invite(invite, new_user):
+                db.session.rollback()
+                flash(INVALID_INVITE_MESSAGE, 'danger')
+                return redirect(url_for('users.login'))
             db.session.commit()
-            verification_sent = _send_email_verification(new_user)
 
+            if invite:
+                current_app.logger.info("User %s registered via invite %s", new_user.id, invite.id)
+                flash('Registration successful. You can now log in.', 'success')
+                return redirect(url_for('users.login'))
+
+            verification_sent = _send_email_verification(new_user)
             if verification_sent:
                 flash('Registration successful. Check your email to verify your address.', 'success')
             else:
@@ -527,9 +597,9 @@ def register():
             db.session.rollback()
             current_app.logger.error(f"Error registering user: {e}")
             flash('An error occurred during registration', 'danger')
-            return render_template('users/register.html')
-    
-    return render_template('users/register.html')
+            return render_form()
+
+    return render_form()
 
 
 @users_bp.route('/verify-email/<token>', methods=['GET'])
@@ -1493,6 +1563,92 @@ def system_settings():
         tts_services=tts_services,
         spotify_regions=spotify_regions
     )
+
+def _invite_list_context():
+    invites = UserInvite.query.order_by(UserInvite.created_at.desc()).limit(200).all()
+    return {
+        'invites': invites,
+        'mail_configured': email_configuration_status()['configured'],
+        'default_expiry_days': invite_expiry_days(),
+        'max_expiry_days': 30,
+    }
+
+
+@users_bp.route('/invites', methods=['GET'])
+@login_required
+@admin_required
+def invites():
+    """Admin view listing invitations and the form to create one."""
+    return render_template('admin/invites.html', **_invite_list_context())
+
+
+@users_bp.route('/invites', methods=['POST'])
+@login_required
+@admin_required
+def create_user_invite():
+    """Create an invitation; email it when SMTP is configured, otherwise show the link once."""
+    email = normalize_email(request.form.get('email'))
+    if not email or '@' not in email or len(email) > 120:
+        flash('Enter a valid email address.', 'danger')
+        return render_template('admin/invites.html', **_invite_list_context()), 400
+
+    if User.query.filter(db.func.lower(User.email) == email).first():
+        flash('A user with this email address already exists.', 'warning')
+        return render_template('admin/invites.html', **_invite_list_context()), 400
+
+    grant_admin = request.form.get('grant_admin') in ('1', 'true', 'on', 'yes')
+    invite, token = create_invite(
+        email,
+        created_by=current_user,
+        grant_admin=grant_admin,
+        expiry_days=request.form.get('expiry_days'),
+    )
+    invite_url = url_for('users.register', invite=token, _external=True)
+    current_app.logger.info("Admin %s created invite %s", current_user.id, invite.id)
+
+    sent = False
+    if email_configuration_status()['configured']:
+        sent, _message = send_user_invite_email(
+            recipient=invite.email,
+            invite_url=invite_url,
+            invited_by=current_user.username,
+            expires_at=invite.expires_at,
+        )
+        if sent:
+            invite.emailed_at = utc_now_naive()
+            db.session.commit()
+        else:
+            current_app.logger.warning("Could not email invite %s", invite.id)
+
+    if sent:
+        flash(f'Invitation sent to {invite.email}.', 'success')
+        return redirect(url_for('users.invites'))
+
+    # No mail delivery: show the link exactly once. It is rendered, not flashed,
+    # so it never lands in the session cookie and cannot be shown again.
+    flash('Email is not available. Copy the invitation link below and share it securely; '
+          'it will not be shown again.', 'warning')
+    response = render_template(
+        'admin/invites.html', new_invite_url=invite_url, new_invite=invite, **_invite_list_context()
+    )
+    return response, 201, {'Cache-Control': 'no-store'}
+
+
+@users_bp.route('/invites/<int:invite_id>/revoke', methods=['POST'])
+@login_required
+@admin_required
+def revoke_user_invite(invite_id):
+    """Revoke a pending invitation."""
+    invite = db.session.get(UserInvite, invite_id)
+    if invite is None:
+        flash('Invitation not found.', 'danger')
+    elif revoke_invite(invite):
+        current_app.logger.info("Admin %s revoked invite %s", current_user.id, invite.id)
+        flash(f'Invitation for {invite.email} revoked.', 'success')
+    else:
+        flash('Only pending invitations can be revoked.', 'warning')
+    return redirect(url_for('users.invites'))
+
 
 @users_bp.route('/backup-manager')
 @login_required

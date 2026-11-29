@@ -143,6 +143,9 @@ For production deployment, we recommend using Docker with proper security config
 - Set up proper authentication methods
 - Use strong, unique secrets and passwords
 - Configure backups regularly
+- Public registration is closed by default (`ALLOW_SIGNUPS=False`); admins add
+  people through **Admin > User Invitations**, which emails a single-use,
+  expiring link (or shows it once when SMTP is not configured)
 
 ---
 
