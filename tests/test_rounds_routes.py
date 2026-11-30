@@ -1824,7 +1824,7 @@ class TestLegacyEmptyRoundRoutes:
         round_id = _create_round(app, [song_id], name='Generated MP3 Round')
         mp3_path = os.path.join(app.config['ROUND_MP3_DIR'], f'round_{round_id}.mp3')
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             with open(path, 'wb') as handle:
                 handle.write(b'NEW')
             return None
@@ -1871,7 +1871,7 @@ class TestLegacyEmptyRoundRoutes:
             round_obj.mp3_generated = True
             db.session.commit()
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             with open(path, 'wb') as handle:
                 handle.write(b'NEW')
             return None
@@ -2122,7 +2122,7 @@ class TestRoundMp3Hints:
                 return AudioSegment.silent(duration=100)
             return AudioSegment.silent(duration=1)
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             exported_lengths.append(len(segment))
             with open(path, 'wb') as handle:
                 handle.write(b'ID3')
@@ -2138,7 +2138,8 @@ class TestRoundMp3Hints:
 
         assert response.status_code == 200
         assert response.get_json()['success'] is True
-        assert exported_lengths == [67200]
+        # Speech segments are resampled to 44.1 kHz, which can round by a few ms.
+        assert len(exported_lengths) == 1 and abs(exported_lengths[0] - 67200) <= 5
 
     def test_round_mp3_inserts_selected_track_hint_before_first_play(self, app, client, tmp_path):
         """Generated MP3 duration should include selected hint audio once."""
@@ -2187,7 +2188,7 @@ class TestRoundMp3Hints:
             def iter_content(self, chunk_size=8192):
                 yield b'ID3'
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             exported_lengths.append(len(segment))
             with open(path, 'wb') as handle:
                 handle.write(b'ID3')
@@ -2203,7 +2204,7 @@ class TestRoundMp3Hints:
 
         assert response.status_code == 200
         assert response.get_json()['success'] is True
-        assert exported_lengths == [65200]
+        assert len(exported_lengths) == 1 and abs(exported_lengths[0] - 65200) <= 5
 
 
 class TestRoundEmailRoute:
@@ -2569,6 +2570,66 @@ class _DeezerSearchStub:
     def search_tracks(self, query, limit=50):
         self.queries.append(query)
         return self.results
+
+
+class TestRoundMp3EncodingQuality:
+    def test_speech_is_conformed_to_song_format(self, app):
+        from musicround.routes.rounds import _conform_round_audio
+
+        speech = AudioSegment.silent(duration=1000, frame_rate=24000)
+        assert speech.channels == 1
+        conformed = _conform_round_audio(speech)
+        assert conformed.frame_rate == 44100
+        assert conformed.channels == 2
+        assert conformed.sample_width == 2
+
+    def test_song_in_round_format_is_not_resampled(self, app):
+        from musicround.routes.rounds import _conform_round_audio
+
+        song = AudioSegment.silent(duration=1000, frame_rate=44100).set_channels(2).set_sample_width(2)
+        assert _conform_round_audio(song) is song
+
+    def test_round_is_exported_once_at_high_bitrate(self, app, tmp_path):
+        from musicround.routes.rounds import _export_round_mp3
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k'
+            audio = AudioSegment.silent(duration=500)
+            with patch('pydub.audio_segment.AudioSegment.export') as mock_export:
+                _export_round_mp3(audio, str(tmp_path / 'round.mp3'))
+            kwargs = mock_export.call_args.kwargs
+            assert kwargs['format'] == 'mp3'
+            assert kwargs['bitrate'] == '320k'
+            assert kwargs['parameters'] == ['-compression_level', '0']
+
+    def test_invalid_bitrate_falls_back_to_320k(self, app):
+        from musicround.routes.rounds import _round_mp3_bitrate
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k; rm -rf /'
+            assert _round_mp3_bitrate() == '320k'
+            app.config['ROUND_MP3_BITRATE'] = '256k'
+            assert _round_mp3_bitrate() == '256k'
+
+    def test_exported_round_mp3_is_320k_cbr(self, app, tmp_path):
+        import subprocess
+        from musicround.routes.rounds import _export_round_mp3
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k'
+            from pydub.generators import Sine
+            audio = Sine(440).to_audio_segment(duration=2000).set_channels(2)
+            path = tmp_path / 'round.mp3'
+            _export_round_mp3(audio, str(path))
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+                 '-show_entries', 'stream=bit_rate,sample_rate,channels', '-of', 'csv=p=0', str(path)],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            sample_rate, channels, bit_rate = probe.split(',')
+            assert sample_rate == '44100'
+            assert channels == '2'
+            assert bit_rate == '320000'
 
 
 class TestRoundMp3ClipsAndAnnouncements:
