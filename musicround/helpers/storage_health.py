@@ -178,6 +178,30 @@ class S3RoundArtifactStore:
             os.remove(path)
         return existed
 
+    def custom_key(self, name: str) -> str:
+        """Return the object key for a non-round artifact such as custom audio."""
+        return "/".join(part for part in (self.prefix, name) if part)
+
+    def put_custom_object(self, name: str, data: bytes) -> None:
+        self.client.put_object(
+            Bucket=self.bucket,
+            Key=self.custom_key(name),
+            Body=data,
+            ContentType="audio/mpeg",
+        )
+
+    def get_custom_object(self, name: str) -> bytes | None:
+        """Return the object's bytes, or ``None`` when it does not exist."""
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=self.custom_key(name))
+        except Exception as exc:
+            response = getattr(exc, "response", {}) or {}
+            status = str((response.get("Error") or {}).get("Code") or "")
+            if status in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+        return response["Body"].read()
+
     def inventory(self, kind: str) -> dict[str, Any]:
         if kind not in ROUND_ARTIFACT_KINDS:
             raise ValueError(f"Unsupported round artifact kind: {kind}")

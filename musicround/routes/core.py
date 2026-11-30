@@ -12,6 +12,7 @@ import requests
 import traceback
 from musicround.helpers.auth_helpers import oauth, update_oauth_tokens
 from musicround.helpers.paths import app_data_dir, app_data_path
+from musicround.helpers.audio_store import restore_data_audio
 from musicround.helpers.spotify_helper import get_spotify_token, get_spotify_user_info
 from datetime import datetime
 from authlib.integrations.base_client.errors import OAuthError
@@ -513,5 +514,7 @@ def serve_user_audio(filepath):
     username = parts[1]
     if username != current_user.username and not current_user.is_admin:
         abort(403)
+
+    restore_data_audio(filepath)
     
     return send_from_directory(app_data_dir(), filepath)

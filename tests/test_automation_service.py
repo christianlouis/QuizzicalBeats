@@ -4645,7 +4645,8 @@ class TestAgentPlanningAutomation:
             assert listed["count"] == 1
             assert generated["script"]["status"] == "used"
             assert generated["generated"]["path"] == "custommp3/agentuser/intro.mp3"
-            assert mock_tts.call_args.kwargs["mp3_type"] == f"round_{round_id}_intro"
+            assert mock_tts.call_args.kwargs["mp3_type"].startswith(f"round_{round_id}_intro_")
+            assert generated["generated"]["reused"] is False
             # Round audio must not replace the user's global intro.
             assert User.query.get(user.id).intro_mp3 is None
 
@@ -4702,6 +4703,50 @@ class TestAgentPlanningAutomation:
             assert generated["generated"]["mp3_type"] == "track_hint"
             assert generated["generated"]["path"].endswith("round_1_hint_1.mp3")
             assert User.query.get(user.id).intro_mp3 == "custommp3/agentuser/existing-intro.mp3"
+
+    def test_round_tts_reuses_stored_audio_for_same_text_and_voice(self, app, tmp_path):
+        with app.app_context():
+            app.config["DATA_DIR"] = str(tmp_path)
+            user = _create_user()
+            song = _create_song(title="Reuse", artist="Artist")
+            round_id = automation.create_round(
+                name="Reuse Audio",
+                round_type="manual",
+                song_ids=[song.id],
+                user_id=user.id,
+            )["round"]["id"]
+            script_id = automation.save_round_audio_scripts(
+                round_id, user_id=user.id, scripts={"intro": "Hello Akamai"}, status="approved"
+            )["scripts"][0]["id"]
+
+            def fake_tts(**kwargs):
+                rel = os.path.join("custommp3", user.username, f"{kwargs['mp3_type']}.mp3")
+                full = os.path.join(str(tmp_path), rel)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as handle:
+                    handle.write(b"ID3")
+                return rel
+
+            with patch(
+                "musicround.services.automation.generate_tts_mp3", side_effect=fake_tts
+            ) as mock_tts:
+                first = automation.generate_tts_from_script(script_id, service="elevenlabs")
+                again = automation.generate_tts_from_script(script_id, service="elevenlabs")
+                assert mock_tts.call_count == 1
+                forced = automation.generate_tts_from_script(
+                    script_id, service="elevenlabs", force=True
+                )
+                assert mock_tts.call_count == 2
+                other_voice = automation.generate_tts_from_script(
+                    script_id, service="elevenlabs", voice="other"
+                )
+                assert mock_tts.call_count == 3
+
+            assert first["generated"]["reused"] is False
+            assert again["generated"]["reused"] is True
+            assert again["generated"]["path"] == first["generated"]["path"]
+            assert forced["generated"]["reused"] is False
+            assert other_voice["generated"]["path"] != first["generated"]["path"]
 
     def test_tts_generation_marks_existing_round_mp3_stale(self, app):
         with app.app_context():

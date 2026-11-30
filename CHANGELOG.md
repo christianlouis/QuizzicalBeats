@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Custom audio is now stored with the round: generated intro/replay/outro and
+  track-hint TTS, uploaded intro/replay/outro files and generated number
+  announcements are copied to the round artifact store (S3 in production)
+  and restored from there when the local data directory is empty after a
+  restart, redeploy or on another replica. Round script audio is named by a
+  hash of text and voice settings, so asking again for the same text and
+  voice reuses the stored file instead of spending TTS credits
+  (`generate_tts_from_script(..., force=true)` makes a new take).
 - Added the stable, versioned Music API v1 (`/api/v1`) for external clients such
   as Quizarium: song search, paginated catalog export with ETag/304, building and
   reading music rounds, playlist links, and an own-use-only snippet MP3 endpoint.

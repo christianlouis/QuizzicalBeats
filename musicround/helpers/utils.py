@@ -11,6 +11,7 @@ import requests
 import json
 
 from musicround.helpers.paths import app_data_path, custom_mp3_dir
+from musicround.helpers.audio_store import persist_data_audio, restore_data_audio
 
 
 def is_safe_url(target):
@@ -100,7 +101,9 @@ def save_user_mp3(file, username, mp3_type):
     file.save(filepath)
     
     # Return the relative path for database storage
-    return os.path.join('custommp3', secure_filename(username), unique_filename)
+    rel_path = os.path.join('custommp3', secure_filename(username), unique_filename)
+    persist_data_audio(rel_path)
+    return rel_path
 
 def allowed_file(filename):
     """
@@ -142,8 +145,8 @@ def get_mp3_path(user, mp3_type, round_id=None):
                 .first()
             )
             if script and script.generated_mp3_path:
-                script_path = app_data_path(script.generated_mp3_path)
-                if os.path.exists(script_path):
+                script_path = restore_data_audio(script.generated_mp3_path)
+                if script_path:
                     return script_path
         except Exception as exc:
             current_app.logger.warning(
@@ -156,8 +159,9 @@ def get_mp3_path(user, mp3_type, round_id=None):
     user_setting_attr = f"{mp3_type}_mp3"
     user_mp3_path = getattr(user, user_setting_attr)
     
-    if user_mp3_path and os.path.exists(app_data_path(user_mp3_path)):
-        return app_data_path(user_mp3_path)
+    restored_path = restore_data_audio(user_mp3_path)
+    if restored_path:
+        return restored_path
     
     # Fall back to the default MP3
     return os.path.join(current_app.root_path, 'static', 'audio', f'{mp3_type}.mp3')
@@ -344,8 +348,12 @@ def generate_tts_mp3(text, username, mp3_type, service='polly', voice=None, mode
                 current_app.logger.error(f"ElevenLabs API error: {response.status_code} - {response.text}")
                 return None
                 
-        # Return the relative path for database storage
-        return os.path.join('custommp3', secure_filename(username), output_filename)
+        # Return the relative path for database storage. The file is also
+        # copied to the durable artifact store so a restart or another replica
+        # does not need to spend text-to-speech credits on it again.
+        rel_path = os.path.join('custommp3', secure_filename(username), output_filename)
+        persist_data_audio(rel_path)
+        return rel_path
         
     except Exception as e:
         current_app.logger.error(f"Error generating TTS MP3: {str(e)}")

@@ -1547,7 +1547,7 @@ class TestRoundDetailRoute:
                    return_value=f'custommp3/roundsuser/round_{round_id}_intro.mp3') as tts:
             response = client.post(f'/rounds/{round_id}/audio-scripts/{script_id}/generate')
         assert response.status_code == 302
-        assert tts.call_args.kwargs['mp3_type'] == f'round_{round_id}_intro'
+        assert tts.call_args.kwargs['mp3_type'].startswith(f'round_{round_id}_intro_')
         with app.app_context():
             script = db.session.get(RoundAudioScript, script_id)
             assert script.selected is True

@@ -30,6 +30,7 @@ from musicround.helpers.playlist_providers import PlaylistProviderError
 from musicround.helpers.spotify_helper import get_current_user_spotify_token
 from musicround.helpers.email_helper import send_email as send_quiz_email
 from musicround.helpers.paths import app_data_path
+from musicround.helpers.audio_store import persist_audio_file, restore_audio_file, restore_data_audio
 from musicround.helpers import round_notifications
 from musicround.helpers.storage_health import (
     check_round_artifact_storage,
@@ -184,8 +185,10 @@ def _number_announcement_audio_with_service(number, use_bundled=True, services=N
         options = _number_audio_tts_options(service)
         voice_key = re.sub(r'[^A-Za-z0-9]+', '-', options.get('voice') or 'default')
         # The cache name holds service and voice so voices never get mixed.
-        cache_path = os.path.join(cache_dir, f'{number}_en_{service}_{voice_key}.mp3')
-        if os.path.exists(cache_path):
+        cache_name = f'{number}_en_{service}_{voice_key}.mp3'
+        cache_path = os.path.join(cache_dir, cache_name)
+        cache_key = f'number_audio/{cache_name}'
+        if restore_audio_file(cache_path, cache_key):
             return AudioSegment.from_mp3(cache_path), service
         mp3_type = f'number_{number}_en'
         try:
@@ -198,6 +201,7 @@ def _number_announcement_audio_with_service(number, use_bundled=True, services=N
             generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
             os.makedirs(cache_dir, exist_ok=True)
             shutil.copyfile(generated_path, cache_path)
+            persist_audio_file(cache_path, cache_key)
             return AudioSegment.from_mp3(cache_path), service
         current_app.logger.warning('Number audio TTS via %s failed for track %s', service, number)
     raise FileNotFoundError(
@@ -678,7 +682,9 @@ def _selected_track_hint_audio(round_id):
     for script in scripts:
         if not script.cue_position:
             continue
-        path = app_data_path(script.generated_mp3_path)
+        path = restore_data_audio(script.generated_mp3_path) or app_data_path(
+            script.generated_mp3_path
+        )
         try:
             hints[script.cue_position] = AudioSegment.from_mp3(path)
         except Exception as exc:
@@ -1552,17 +1558,25 @@ def generate_audio_script(round_id, script_id):
     errors = []
     for service in services:
         try:
-            automation.generate_tts_from_script(
+            result = automation.generate_tts_from_script(
                 script.id, service=service, **_number_audio_tts_options(service)
             )
         except AutomationError as exc:
             db.session.rollback()
             errors.append(f'{service}: {exc}')
             continue
-        flash(
-            f'Round {script.script_type} generated. Your global {script.script_type} is unchanged.',
-            'success',
-        )
+        if result.get('generated', {}).get('reused'):
+            flash(
+                f'Round {script.script_type} reused from storage (same text and voice, '
+                'no new text-to-speech).',
+                'success',
+            )
+        else:
+            flash(
+                f'Round {script.script_type} generated and stored with the round. '
+                f'Your global {script.script_type} is unchanged.',
+                'success',
+            )
         break
     else:
         flash('Audio generation failed (' + '; '.join(errors) + ')', 'error')

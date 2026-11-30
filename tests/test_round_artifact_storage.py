@@ -210,3 +210,97 @@ def test_artifact_storage_fails_closed_for_unsupported_backend(app):
         assert health["issues"][0]["code"] == "artifact_storage_backend_unsupported"
         with pytest.raises(RuntimeError, match="Unsupported ROUND_ARTIFACT_STORAGE_BACKEND"):
             round_artifact_store()
+
+
+def _s3_app(app, monkeypatch, tmp_path, client):
+    from musicround.helpers import storage_health
+
+    monkeypatch.setattr(storage_health, "_s3_client", lambda: client)
+    app.config.update(
+        ROUND_ARTIFACT_STORAGE_BACKEND="s3",
+        ROUND_ARTIFACT_S3_BUCKET="quiz-artifacts",
+        ROUND_ARTIFACT_S3_PREFIX="production",
+        ROUND_ARTIFACT_CACHE_DIR=str(tmp_path / "cache"),
+        DATA_DIR=str(tmp_path / "data"),
+    )
+
+
+def test_custom_audio_survives_lost_data_dir_with_s3(app, monkeypatch, tmp_path):
+    from musicround.helpers.audio_store import persist_data_audio, restore_data_audio
+
+    client = _FakeS3Client()
+    with app.app_context():
+        _s3_app(app, monkeypatch, tmp_path, client)
+        rel = "custommp3/quizmaster/round_68_intro_abc123.mp3"
+        local = tmp_path / "data" / rel
+        local.parent.mkdir(parents=True)
+        local.write_bytes(b"intro-audio")
+
+        assert persist_data_audio(rel) is True
+        assert client.objects["production/custom-audio/data/" + rel] == b"intro-audio"
+        # Round MP3 inventory must not count custom audio objects.
+        assert round_artifact_storage_inventory(include_pdf=False)["total_bytes"] == 0
+
+        # A restart or another replica: the local data directory is empty.
+        local.unlink()
+        restored = restore_data_audio(rel)
+        assert restored == str(local)
+        assert local.read_bytes() == b"intro-audio"
+        assert restore_data_audio("custommp3/quizmaster/missing.mp3") is None
+
+
+def test_get_mp3_path_restores_round_script_audio_from_s3(app, monkeypatch, tmp_path):
+    from musicround.helpers.utils import get_mp3_path
+    from musicround.models import Round, RoundAudioScript, User, db
+
+    client = _FakeS3Client()
+    rel = "custommp3/quizmaster/round_1_outro_abc123.mp3"
+    with app.app_context():
+        _s3_app(app, monkeypatch, tmp_path, client)
+        user = User(username="quizmaster", email="qm@example.com")
+        db.session.add(user)
+        db.session.flush()
+        round_obj = Round(
+            name="R", round_type="manual", round_criteria_used="manual", user_id=user.id, songs=""
+        )
+        db.session.add(round_obj)
+        db.session.flush()
+        db.session.add(
+            RoundAudioScript(
+                round_id=round_obj.id,
+                user_id=user.id,
+                script_type="outro",
+                text="Bye",
+                status="used",
+                selected=True,
+                generated_mp3_path=rel,
+            )
+        )
+        db.session.commit()
+        client.objects["production/custom-audio/data/" + rel] = b"outro-audio"
+
+        path = get_mp3_path(user, "outro", round_id=round_obj.id)
+
+        assert path == os.path.join(str(tmp_path / "data"), rel)
+        with open(path, "rb") as handle:
+            assert handle.read() == b"outro-audio"
+
+
+def test_custom_audio_filesystem_backend_is_noop(app, tmp_path):
+    from musicround.helpers.audio_store import (
+        persist_audio_file,
+        restore_audio_file,
+    )
+
+    with app.app_context():
+        app.config["ROUND_ARTIFACT_STORAGE_BACKEND"] = "filesystem"
+        audio = tmp_path / "a.mp3"
+        assert persist_audio_file(str(audio), "x/a.mp3") is False
+        assert restore_audio_file(str(audio), "x/a.mp3") is False
+        audio.write_bytes(b"x")
+        assert persist_audio_file(str(audio), "x/a.mp3") is True
+        assert restore_audio_file(str(audio), "x/a.mp3") is True
+        with pytest.raises(ValueError):
+            from musicround.helpers.audio_store import _clean_key
+
+            _clean_key("../etc/passwd")
