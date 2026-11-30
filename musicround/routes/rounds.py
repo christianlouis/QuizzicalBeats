@@ -287,6 +287,58 @@ def _deezer_preview_url(deezer_client, song):
 _INVALID_XML_CHARACTERS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 
+ROUND_PREVIEW_DEFAULT_SOURCES = ('apple', 'deezer')
+
+
+def _round_preview_sources():
+    """Return the preview sources to try, in order (default: Apple, then Deezer)."""
+    raw = current_app.config.get('ROUND_PREVIEW_SOURCES')
+    if raw is None or str(raw).strip() == '':
+        return list(ROUND_PREVIEW_DEFAULT_SOURCES)
+    sources = [part.strip().lower() for part in str(raw).split(',')]
+    sources = [source for source in sources if source in ROUND_PREVIEW_DEFAULT_SOURCES]
+    return list(dict.fromkeys(sources)) or list(ROUND_PREVIEW_DEFAULT_SOURCES)
+
+
+def _apple_preview_audio(song, temp_dir):
+    """Download and decode the Apple preview for ``song``; None if unavailable.
+
+    Apple previews are AAC at about 256 kbps and sound noticeably better than
+    Deezer's 128 kbps MP3 previews. Any failure falls back to Deezer.
+    """
+    from musicround.helpers.apple_previews import find_apple_preview
+
+    try:
+        match = find_apple_preview(
+            song.artist,
+            song.title,
+            duration_ms=getattr(song, 'duration_ms', None),
+            country=current_app.config.get('APPLE_PREVIEW_COUNTRY', 'DE'),
+        )
+        if not match:
+            current_app.logger.info('No Apple preview found for song %s (%s - %s)', song.id, song.artist, song.title)
+            return None
+        response = requests.get(match['previewUrl'], stream=True, timeout=30)
+        response.raise_for_status()
+        path = os.path.join(temp_dir, f'apple_{song.id}.m4a')
+        with open(path, 'wb') as handle:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    handle.write(chunk)
+        audio = AudioSegment.from_file(path)
+        current_app.logger.info(
+            'Using Apple preview for song %s: %s - %s (%s)',
+            song.id,
+            match.get('artistName'),
+            match.get('trackName'),
+            match.get('collectionName'),
+        )
+        return audio
+    except Exception as exc:
+        current_app.logger.warning('Apple preview failed for song %s, falling back: %s', song.id, exc)
+        return None
+
+
 def _round_xspf(round_obj, songs):
     """Build a UTF-8 XSPF file while retaining the round's song order."""
     playlist = ET.Element('playlist', {'version': '1', 'xmlns': 'http://xspf.org/ns/0/'})
@@ -1734,7 +1786,18 @@ def round_mp3(round_id):
                     ROUND_MP3_NUMBER_AUDIO_ERROR,
                 )
 
-            if song.deezer_id:
+            sources = _round_preview_sources()
+            apple_audio = _apple_preview_audio(song, temp_dir) if 'apple' in sources else None
+            if apple_audio is not None:
+                song_audio = _conform_round_audio(
+                    _level_song_preview_for_round(_cap_song_clip(apple_audio))
+                )
+                song_segments.append(song_audio)
+                combined_audio += number_audio
+                if i + 1 in hint_segments:
+                    combined_audio += _conform_round_audio(hint_segments[i + 1])
+                combined_audio += song_audio
+            elif song.deezer_id and 'deezer' in sources:
                 try:
                     # Fetch fresh preview URL from Deezer API
                     deezer_client = current_app.config['deezer']
@@ -1790,7 +1853,7 @@ def round_mp3(round_id):
             else:
                 return _round_generation_failure_response(
                     round_id,
-                    f"No Deezer ID available for {song.title}",
+                    f"No preview source available for {song.title} (tried: {', '.join(sources)})",
                     ROUND_MP3_PREVIEW_MISSING_ERROR,
                     status_code=422,
                 )

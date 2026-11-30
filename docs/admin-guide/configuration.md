@@ -103,6 +103,9 @@ ROUND_PREVIEW_PEAK_DBFS=-1.0
 ROUND_PREVIEW_MAX_BOOST_DB=12.0
 # Round MP3s are assembled as PCM and encoded once as CBR MP3 at this bitrate.
 ROUND_MP3_BITRATE=320k
+# Song preview sources, tried in order (Apple AAC ~256 kbps, Deezer MP3 128 kbps).
+ROUND_PREVIEW_SOURCES=apple,deezer
+APPLE_PREVIEW_COUNTRY=DE
 
 # S3-compatible generated-artifact storage (optional)
 # Keep ROUND_ARTIFACT_STORAGE_BACKEND=filesystem until this bucket has been

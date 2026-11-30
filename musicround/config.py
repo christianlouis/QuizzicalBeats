@@ -100,6 +100,10 @@ class Config:
     ROUND_MP3_CLIP_SECONDS = float(os.getenv("ROUND_MP3_CLIP_SECONDS", "30"))
     # CBR bitrate for the single final encode of a round MP3 (e.g. 320k).
     ROUND_MP3_BITRATE = os.getenv("ROUND_MP3_BITRATE", "320k")
+    # Preview sources for round MP3s, tried in order. Apple previews are AAC
+    # at ~256 kbps; Deezer previews are 128 kbps MP3 and serve as fallback.
+    ROUND_PREVIEW_SOURCES = os.getenv("ROUND_PREVIEW_SOURCES", "apple,deezer")
+    APPLE_PREVIEW_COUNTRY = os.getenv("APPLE_PREVIEW_COUNTRY", "DE")
     NUMBER_AUDIO_TTS_SERVICE = os.getenv("NUMBER_AUDIO_TTS_SERVICE", "")
     ROUND_PDF_DIR = os.getenv("ROUND_PDF_DIR", "/data/pdfs")
     ROUND_PREVIEW_TARGET_DBFS = _float_from_env("ROUND_PREVIEW_TARGET_DBFS", -16.0)

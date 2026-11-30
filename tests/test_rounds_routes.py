@@ -2791,3 +2791,97 @@ class TestRoundMp3ClipsAndAnnouncements:
         stub = _DeezerSearchStub([{'id': 2, 'title': 'Other', 'preview': 'https://x.test/a.mp3'}])
         with app.app_context():
             assert _deezer_preview_url(stub, song) is None
+
+
+class TestRoundMp3ApplePreviews:
+    def _setup(self, app, client, tmp_path):
+        _login(app, client)
+        song_id = _create_song(app, title='Apple Song')
+        round_id = _create_round(app, [song_id], name='Apple Round')
+        deezer_calls = []
+
+        class FakeDeezer:
+            def get_track(self, deezer_id):
+                deezer_calls.append(deezer_id)
+                return {'preview': 'https://example.test/preview.mp3'}
+
+        with app.app_context():
+            song = db.session.get(Song, song_id)
+            song.deezer_id = 321
+            db.session.commit()
+            app.config['ROUND_MP3_DIR'] = str(tmp_path)
+            app.config['ROUND_PREVIEW_SOURCES'] = 'apple,deezer'
+            app.config['deezer'] = FakeDeezer()
+        return round_id, deezer_calls
+
+    def _generate(self, client, round_id, apple_match):
+        exported = []
+        loaded_files = []
+
+        def fake_from_mp3(path):
+            path = str(path)
+            if 'song_' in path:
+                return AudioSegment.silent(duration=30000)
+            return AudioSegment.silent(duration=1000)
+
+        def fake_from_file(path, *args, **kwargs):
+            loaded_files.append(str(path))
+            return AudioSegment.silent(duration=29000)
+
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size=8192):
+                yield b'data'
+
+        def fake_export(segment, path, format='mp3', **kwargs):
+            exported.append(len(segment))
+            with open(path, 'wb') as handle:
+                handle.write(b'ID3')
+
+        with patch('musicround.helpers.apple_previews.find_apple_preview', return_value=apple_match), \
+                patch('musicround.routes.rounds.AudioSegment.from_mp3', side_effect=fake_from_mp3), \
+                patch('musicround.routes.rounds.AudioSegment.from_file', side_effect=fake_from_file), \
+                patch('musicround.routes.rounds.requests.get', return_value=FakeResponse()), \
+                patch('pydub.audio_segment.AudioSegment.export', fake_export):
+            response = client.post(
+                f'/rounds/round/{round_id}/mp3',
+                headers={'X-Requested-With': 'XMLHttpRequest'},
+            )
+        return response, exported, loaded_files
+
+    def test_apple_preview_is_preferred_over_deezer(self, app, client, tmp_path):
+        round_id, deezer_calls = self._setup(app, client, tmp_path)
+        match = {
+            'previewUrl': 'https://audio-ssl.itunes.apple.com/preview.m4a',
+            'artistName': 'Test Artist',
+            'trackName': 'Apple Song',
+        }
+        response, exported, loaded_files = self._generate(client, round_id, match)
+
+        assert response.status_code == 200
+        assert response.get_json()['success'] is True
+        assert deezer_calls == []
+        assert len(loaded_files) == 1 and loaded_files[0].endswith('.m4a')
+        assert len(exported) == 1
+
+    def test_deezer_is_used_when_apple_has_no_match(self, app, client, tmp_path):
+        round_id, deezer_calls = self._setup(app, client, tmp_path)
+        response, exported, loaded_files = self._generate(client, round_id, None)
+
+        assert response.status_code == 200
+        assert deezer_calls == [321]
+        assert loaded_files == []
+        assert len(exported) == 1
+
+    def test_preview_sources_config(self, app):
+        from musicround.routes.rounds import _round_preview_sources
+
+        with app.app_context():
+            app.config['ROUND_PREVIEW_SOURCES'] = ''
+            assert _round_preview_sources() == ['apple', 'deezer']
+            app.config['ROUND_PREVIEW_SOURCES'] = 'deezer'
+            assert _round_preview_sources() == ['deezer']
+            app.config['ROUND_PREVIEW_SOURCES'] = 'spotify, nonsense'
+            assert _round_preview_sources() == ['apple', 'deezer']
