@@ -1155,7 +1155,7 @@ def generate_tts_from_script(
     stability: float | None = None,
     similarity: float | None = None,
 ) -> dict[str, Any]:
-    """Generate and assign a custom MP3 from a reviewed or approved stored script."""
+    """Generate round-specific intro/replay/outro or hint audio from a reviewed or approved script (the user's global audio stays unchanged)."""
     return _with_app_context(
         automation.generate_tts_from_script,
         script_id=script_id,

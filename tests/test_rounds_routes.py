@@ -1526,6 +1526,47 @@ class TestRoundDetailRoute:
             assert script.text == 'Approved draft'
 
 
+    def test_own_round_intro_text_and_audio_generation(self, app, client):
+        """An own intro text is stored per round and generated without touching the global intro."""
+        _login(app, client)
+        song_id = _create_song(app, title='Corporate Song')
+        round_id = _create_round(app, [song_id], name='Corporate Round', owner='roundsuser')
+
+        response = client.post(
+            f'/rounds/{round_id}/audio-scripts/new',
+            data={'script_type': 'intro', 'text': 'Welcome to the company quiz music round'},
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            script = RoundAudioScript.query.filter_by(round_id=round_id, script_type='intro').one()
+            assert script.status == 'approved'
+            script_id = script.id
+
+        app.config['OPENAI_API_KEY'] = 'test-key'
+        with patch('musicround.services.automation.generate_tts_mp3',
+                   return_value=f'custommp3/roundsuser/round_{round_id}_intro.mp3') as tts:
+            response = client.post(f'/rounds/{round_id}/audio-scripts/{script_id}/generate')
+        assert response.status_code == 302
+        assert tts.call_args.kwargs['mp3_type'] == f'round_{round_id}_intro'
+        with app.app_context():
+            script = db.session.get(RoundAudioScript, script_id)
+            assert script.selected is True
+            assert script.generated_mp3_path.endswith(f'round_{round_id}_intro.mp3')
+            assert User.query.filter_by(username='roundsuser').one().intro_mp3 is None
+
+    def test_own_round_audio_text_rejects_unknown_type(self, app, client):
+        _login(app, client)
+        song_id = _create_song(app, title='Bad Type Song')
+        round_id = _create_round(app, [song_id], name='Bad Type Round', owner='roundsuser')
+        response = client.post(
+            f'/rounds/{round_id}/audio-scripts/new',
+            data={'script_type': 'track_hint', 'text': 'x'},
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            assert RoundAudioScript.query.filter_by(round_id=round_id).count() == 0
+
+
 class TestRoundUpdateName:
     """Tests for POST /rounds/<id>/update-name."""
 
@@ -2556,7 +2597,7 @@ class TestRoundMp3ClipsAndAnnouncements:
         user_dir.mkdir()
 
         def fake_tts(text, username, mp3_type, service='polly', **kwargs):
-            assert 'neun' in text and 'Number 9' in text
+            assert text == 'Number 9.'
             AudioSegment.silent(duration=500).export(user_dir / f'{mp3_type}.mp3', format='mp3')
             return f'custommp3/{username}/{mp3_type}.mp3'
 
@@ -2575,7 +2616,7 @@ class TestRoundMp3ClipsAndAnnouncements:
 
             assert len(first) > 0 and len(second) > 0
             assert tts.call_count == 1
-            assert (tmp_path / 'rounds' / 'number_audio' / '9.mp3').exists()
+            assert list((tmp_path / 'rounds' / 'number_audio').glob('9_en_elevenlabs_*.mp3'))
 
     def test_number_announcement_falls_back_to_next_tts_service(self, app, tmp_path):
         from musicround.routes import rounds as rounds_module
@@ -2629,6 +2670,36 @@ class TestRoundMp3ClipsAndAnnouncements:
                 app.config[key] = None
             with pytest.raises(FileNotFoundError, match='no TTS service configured'):
                 rounds_module._number_announcement_audio(11)
+
+    def test_number_announcement_skips_bundled_file_when_asked(self, app, tmp_path):
+        """Rounds longer than the bundled set generate every number in one voice."""
+        from musicround.routes import rounds as rounds_module
+
+        user_dir = tmp_path / 'user'
+        user_dir.mkdir()
+        texts = []
+
+        def fake_tts(text, username, mp3_type, service='polly', **kwargs):
+            texts.append((text, service))
+            AudioSegment.silent(duration=300).export(user_dir / f'{mp3_type}.mp3', format='mp3')
+            return f'custommp3/{username}/{mp3_type}.mp3'
+
+        with app.test_request_context():
+            app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            app.config['ELEVENLABS_API_KEY'] = 'test-key'
+            assert rounds_module._bundled_announcement_count() == 8
+            with (
+                patch('musicround.helpers.utils.generate_tts_mp3', side_effect=fake_tts),
+                patch('musicround.helpers.utils.get_user_mp3_directory', return_value=str(user_dir)),
+            ):
+                _audio, service = rounds_module._number_announcement_audio_with_service(
+                    1, use_bundled=False
+                )
+                rounds_module._number_announcement_audio_with_service(
+                    9, use_bundled=False, services=[service]
+                )
+
+        assert texts == [('Number 1.', 'elevenlabs'), ('Number 9.', 'elevenlabs')]
 
     def test_bundled_number_announcement_is_used_without_tts(self, app):
         from musicround.routes import rounds as rounds_module

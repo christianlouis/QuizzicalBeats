@@ -4645,7 +4645,35 @@ class TestAgentPlanningAutomation:
             assert listed["count"] == 1
             assert generated["script"]["status"] == "used"
             assert generated["generated"]["path"] == "custommp3/agentuser/intro.mp3"
+            assert mock_tts.call_args.kwargs["mp3_type"] == f"round_{round_id}_intro"
+            # Round audio must not replace the user's global intro.
+            assert User.query.get(user.id).intro_mp3 is None
+
+    def test_round_intro_tts_keeps_global_intro_and_selects_only_newest(self, app):
+        with app.app_context():
+            user = _create_user()
+            user.intro_mp3 = "custommp3/agentuser/intro.mp3"
+            song = _create_song(title="Corp", artist="Artist")
+            round_id = automation.create_round(
+                name="Corporate",
+                round_type="manual",
+                song_ids=[song.id],
+                user_id=user.id,
+            )["round"]["id"]
+            first = automation.save_round_audio_scripts(
+                round_id, user_id=user.id, scripts={"intro": "First"}, status="approved"
+            )["scripts"][0]["id"]
+            second = automation.save_round_audio_scripts(
+                round_id, user_id=user.id, scripts={"intro": "Second"}, status="approved"
+            )["scripts"][0]["id"]
+            with patch("musicround.services.automation.generate_tts_mp3") as mock_tts:
+                mock_tts.return_value = f"custommp3/agentuser/round_{round_id}_intro.mp3"
+                automation.generate_tts_from_script(first, service="openai")
+                automation.generate_tts_from_script(second, service="openai")
+
             assert User.query.get(user.id).intro_mp3 == "custommp3/agentuser/intro.mp3"
+            assert db.session.get(RoundAudioScript, first).selected is False
+            assert db.session.get(RoundAudioScript, second).selected is True
 
     def test_track_hint_tts_generation_stores_script_path_without_overwriting_intro(self, app):
         with app.app_context():

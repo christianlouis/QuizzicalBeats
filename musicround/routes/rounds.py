@@ -63,12 +63,6 @@ ROUND_SHARE_COMMENT_ROLES = {'comment', 'editor', 'producer', 'admin'}
 
 ROUND_MP3_DEFAULT_CLIP_SECONDS = 30.0
 ROUND_MP3_CLIP_FADE_MS = 750
-NUMBER_WORDS_DE = {
-    1: 'eins', 2: 'zwei', 3: 'drei', 4: 'vier', 5: 'fünf', 6: 'sechs', 7: 'sieben',
-    8: 'acht', 9: 'neun', 10: 'zehn', 11: 'elf', 12: 'zwölf', 13: 'dreizehn',
-    14: 'vierzehn', 15: 'fünfzehn', 16: 'sechzehn', 17: 'siebzehn', 18: 'achtzehn',
-    19: 'neunzehn', 20: 'zwanzig',
-}
 
 
 def _round_clip_limit_ms():
@@ -131,7 +125,7 @@ def _number_audio_tts_services():
 
 
 def _number_audio_tts_options(service):
-    """Voice/model for number announcements (bilingual text)."""
+    """Voice/model for generated announcements (system default voice)."""
     options = {}
     try:
         if SystemSetting.get('default_tts_service') == service:
@@ -146,38 +140,54 @@ def _number_audio_tts_options(service):
     if service == 'elevenlabs' and options.get('model', '').startswith('eleven_mono'):
         options.pop('model')
     if service == 'elevenlabs':
-        # The announcement mixes German and English.
         options.setdefault('model', 'eleven_multilingual_v2')
     return options
 
 
-def _number_announcement_audio(number):
+def _bundled_announcement_count():
+    """Number of consecutive bundled announcements (1.mp3, 2.mp3, ...)."""
+    count = 0
+    while os.path.exists(
+        os.path.join(current_app.root_path, 'static', 'audio', f'{count + 1}.mp3')
+    ):
+        count += 1
+    return count
+
+
+def _number_announcement_audio(number, use_bundled=True, services=None):
     """Load the spoken announcement for track ``number``.
 
-    Bundled announcements exist for the first tracks only. For higher track
-    numbers the announcement is generated once with text-to-speech and cached
-    next to the generated round files, so rounds with more tracks still work.
+    Bundled announcements exist for the first tracks only. Other announcements
+    are generated once with text-to-speech and cached next to the generated
+    round files. Callers that need more tracks than are bundled pass
+    ``use_bundled=False`` so every number in a round comes from one voice.
     """
+    audio, _service = _number_announcement_audio_with_service(number, use_bundled, services)
+    return audio
+
+
+def _number_announcement_audio_with_service(number, use_bundled=True, services=None):
+    """Like ``_number_announcement_audio`` but also return the TTS service used."""
     static_path = os.path.join(current_app.root_path, 'static', 'audio', f'{number}.mp3')
-    if os.path.exists(static_path):
-        return AudioSegment.from_mp3(static_path)
+    if use_bundled and os.path.exists(static_path):
+        return AudioSegment.from_mp3(static_path), None
+
+    from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
 
     cache_dir = os.path.join(
         current_app.config.get('ROUND_MP3_DIR', app_data_path('rounds')), 'number_audio'
     )
-    cache_path = os.path.join(cache_dir, f'{number}.mp3')
-    if os.path.exists(cache_path):
-        return AudioSegment.from_mp3(cache_path)
-
-    from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
-
-    word_de = NUMBER_WORDS_DE.get(number, str(number))
-    text = f'Nummer {word_de}. Number {number}.'
+    text = f'Number {number}.'
     username = getattr(current_user, 'username', None) or 'system'
-    mp3_type = f'number_{number}'
     tried = []
-    for service in _number_audio_tts_services():
+    for service in services if services is not None else _number_audio_tts_services():
         options = _number_audio_tts_options(service)
+        voice_key = re.sub(r'[^A-Za-z0-9]+', '-', options.get('voice') or 'default')
+        # The cache name holds service and voice so voices never get mixed.
+        cache_path = os.path.join(cache_dir, f'{number}_en_{service}_{voice_key}.mp3')
+        if os.path.exists(cache_path):
+            return AudioSegment.from_mp3(cache_path), service
+        mp3_type = f'number_{number}_en'
         try:
             ok = generate_tts_mp3(text, username, mp3_type, service=service, **options)
         except Exception as exc:  # pragma: no cover - defensive, helper logs itself
@@ -185,17 +195,15 @@ def _number_announcement_audio(number):
             ok = None
         tried.append(service)
         if ok:
-            break
+            generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
+            os.makedirs(cache_dir, exist_ok=True)
+            shutil.copyfile(generated_path, cache_path)
+            return AudioSegment.from_mp3(cache_path), service
         current_app.logger.warning('Number audio TTS via %s failed for track %s', service, number)
-    else:
-        raise FileNotFoundError(
-            f'No announcement audio for track {number}: text-to-speech failed '
-            f'(tried: {", ".join(tried) or "no TTS service configured"})'
-        )
-    generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
-    os.makedirs(cache_dir, exist_ok=True)
-    shutil.copyfile(generated_path, cache_path)
-    return AudioSegment.from_mp3(cache_path)
+    raise FileNotFoundError(
+        f'No announcement audio for track {number}: text-to-speech failed '
+        f'(tried: {", ".join(tried) or "no TTS service configured"})'
+    )
 
 
 def _deezer_preview_url(deezer_client, song):
@@ -1501,6 +1509,66 @@ def update_audio_script(round_id, script_id):
         flash('Audio script updated', 'success')
     return redirect(url_for('rounds.round_detail', round_id=round_id))
 
+@rounds_bp.route('/<int:round_id>/audio-scripts/new', methods=['POST'])
+@login_required
+def add_audio_script(round_id):
+    """Store an own intro/replay/outro text for this round."""
+    _get_editable_round_or_404(round_id)
+    script_type = (request.form.get('script_type') or '').strip().lower()
+    if script_type not in {'intro', 'replay', 'outro'}:
+        flash('Choose intro, replay or outro', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    try:
+        automation.save_round_audio_scripts(
+            round_id,
+            scripts={script_type: request.form.get('text') or ''},
+            user_id=current_user.id,
+            status='approved',
+        )
+    except AutomationError as exc:
+        flash(str(exc), 'error')
+    else:
+        flash(f'{script_type.capitalize()} text saved. Generate the audio next.', 'success')
+    return redirect(url_for('rounds.round_detail', round_id=round_id))
+
+
+@rounds_bp.route('/<int:round_id>/audio-scripts/<int:script_id>/generate', methods=['POST'])
+@login_required
+def generate_audio_script(round_id, script_id):
+    """Turn one intro/replay/outro script into round-specific audio."""
+    _get_editable_round_or_404(round_id)
+    script = RoundAudioScript.query.filter_by(id=script_id, round_id=round_id).first_or_404()
+    if script.script_type not in {'intro', 'replay', 'outro'}:
+        flash('Only intro, replay and outro scripts can be generated here', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    if script.status in {'draft', 'rejected', 'used'}:
+        # Pressing "Generate audio" is the review step.
+        script.status = 'approved'
+        db.session.commit()
+    services = _number_audio_tts_services()
+    if not services:
+        flash('No text-to-speech service is configured', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    errors = []
+    for service in services:
+        try:
+            automation.generate_tts_from_script(
+                script.id, service=service, **_number_audio_tts_options(service)
+            )
+        except AutomationError as exc:
+            db.session.rollback()
+            errors.append(f'{service}: {exc}')
+            continue
+        flash(
+            f'Round {script.script_type} generated. Your global {script.script_type} is unchanged.',
+            'success',
+        )
+        break
+    else:
+        flash('Audio generation failed (' + '; '.join(errors) + ')', 'error')
+    return redirect(url_for('rounds.round_detail', round_id=round_id))
+
+
 @rounds_bp.route('/round/<int:round_id>/mp3', methods=['POST'])
 @login_required
 def round_mp3(round_id):
@@ -1587,10 +1655,19 @@ def round_mp3(round_id):
         number_segments = []
         hint_segments = _selected_track_hint_audio(round_id)
 
+        # Use the bundled announcements only when they cover every track;
+        # otherwise generate all of them so they share one voice.
+        use_bundled = len(songs) <= _bundled_announcement_count()
+        number_services = None
+
         # First pass - append each song's preview with number announcements
         for i, song in enumerate(songs):
             try:
-                number_audio = _number_announcement_audio(i + 1)
+                number_audio, used_service = _number_announcement_audio_with_service(
+                    i + 1, use_bundled=use_bundled, services=number_services
+                )
+                if used_service:
+                    number_services = [used_service]
                 number_segments.append(number_audio)
             except Exception as e:
                 return _round_generation_failure_response(

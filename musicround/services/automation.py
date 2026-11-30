@@ -8022,7 +8022,11 @@ def generate_tts_from_script(
     stability: float | None = None,
     similarity: float | None = None,
 ) -> dict[str, Any]:
-    """Generate a user custom MP3 from an approved stored script."""
+    """Generate round-specific audio from an approved stored script.
+
+    Intro, replay and outro audio is stored per round and only used for that
+    round's MP3, so the user's global intro/replay/outro stays untouched.
+    """
     script = db.session.get(RoundAudioScript, script_id)
     if not script:
         raise AutomationError(f"RoundAudioScript {script_id} was not found.")
@@ -8053,16 +8057,30 @@ def generate_tts_from_script(
             "path": path,
         }
     else:
-        generated = generate_tts_snippet(
-            user_id=user_id,
-            mp3_type=script.script_type,
+        user = _find_user(user_id)
+        path = generate_tts_mp3(
             text=script.text,
+            username=user.username,
+            mp3_type=f"round_{script.round_id}_{script.script_type}",
             service=service,
             voice=voice,
             model=model,
             stability=stability,
             similarity=similarity,
         )
+        if not path:
+            raise AutomationError("TTS generation failed.")
+        generated = {
+            "user_id": user.id,
+            "mp3_type": script.script_type,
+            "path": path,
+        }
+        # Only one intro/replay/outro per round is played.
+        RoundAudioScript.query.filter(
+            RoundAudioScript.round_id == script.round_id,
+            RoundAudioScript.script_type == script.script_type,
+            RoundAudioScript.id != script.id,
+        ).update({"selected": False}, synchronize_session=False)
     script.generated_mp3_path = generated["path"]
     script.selected = True
     script.status = "used"
