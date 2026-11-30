@@ -1526,6 +1526,47 @@ class TestRoundDetailRoute:
             assert script.text == 'Approved draft'
 
 
+    def test_own_round_intro_text_and_audio_generation(self, app, client):
+        """An own intro text is stored per round and generated without touching the global intro."""
+        _login(app, client)
+        song_id = _create_song(app, title='Corporate Song')
+        round_id = _create_round(app, [song_id], name='Corporate Round', owner='roundsuser')
+
+        response = client.post(
+            f'/rounds/{round_id}/audio-scripts/new',
+            data={'script_type': 'intro', 'text': 'Welcome to the company quiz music round'},
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            script = RoundAudioScript.query.filter_by(round_id=round_id, script_type='intro').one()
+            assert script.status == 'approved'
+            script_id = script.id
+
+        app.config['OPENAI_API_KEY'] = 'test-key'
+        with patch('musicround.services.automation.generate_tts_mp3',
+                   return_value=f'custommp3/roundsuser/round_{round_id}_intro.mp3') as tts:
+            response = client.post(f'/rounds/{round_id}/audio-scripts/{script_id}/generate')
+        assert response.status_code == 302
+        assert tts.call_args.kwargs['mp3_type'] == f'round_{round_id}_intro'
+        with app.app_context():
+            script = db.session.get(RoundAudioScript, script_id)
+            assert script.selected is True
+            assert script.generated_mp3_path.endswith(f'round_{round_id}_intro.mp3')
+            assert User.query.filter_by(username='roundsuser').one().intro_mp3 is None
+
+    def test_own_round_audio_text_rejects_unknown_type(self, app, client):
+        _login(app, client)
+        song_id = _create_song(app, title='Bad Type Song')
+        round_id = _create_round(app, [song_id], name='Bad Type Round', owner='roundsuser')
+        response = client.post(
+            f'/rounds/{round_id}/audio-scripts/new',
+            data={'script_type': 'track_hint', 'text': 'x'},
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            assert RoundAudioScript.query.filter_by(round_id=round_id).count() == 0
+
+
 class TestRoundUpdateName:
     """Tests for POST /rounds/<id>/update-name."""
 

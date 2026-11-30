@@ -1501,6 +1501,66 @@ def update_audio_script(round_id, script_id):
         flash('Audio script updated', 'success')
     return redirect(url_for('rounds.round_detail', round_id=round_id))
 
+@rounds_bp.route('/<int:round_id>/audio-scripts/new', methods=['POST'])
+@login_required
+def add_audio_script(round_id):
+    """Store an own intro/replay/outro text for this round."""
+    _get_editable_round_or_404(round_id)
+    script_type = (request.form.get('script_type') or '').strip().lower()
+    if script_type not in {'intro', 'replay', 'outro'}:
+        flash('Choose intro, replay or outro', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    try:
+        automation.save_round_audio_scripts(
+            round_id,
+            scripts={script_type: request.form.get('text') or ''},
+            user_id=current_user.id,
+            status='approved',
+        )
+    except AutomationError as exc:
+        flash(str(exc), 'error')
+    else:
+        flash(f'{script_type.capitalize()} text saved. Generate the audio next.', 'success')
+    return redirect(url_for('rounds.round_detail', round_id=round_id))
+
+
+@rounds_bp.route('/<int:round_id>/audio-scripts/<int:script_id>/generate', methods=['POST'])
+@login_required
+def generate_audio_script(round_id, script_id):
+    """Turn one intro/replay/outro script into round-specific audio."""
+    _get_editable_round_or_404(round_id)
+    script = RoundAudioScript.query.filter_by(id=script_id, round_id=round_id).first_or_404()
+    if script.script_type not in {'intro', 'replay', 'outro'}:
+        flash('Only intro, replay and outro scripts can be generated here', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    if script.status in {'draft', 'rejected', 'used'}:
+        # Pressing "Generate audio" is the review step.
+        script.status = 'approved'
+        db.session.commit()
+    services = _number_audio_tts_services()
+    if not services:
+        flash('No text-to-speech service is configured', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    errors = []
+    for service in services:
+        try:
+            automation.generate_tts_from_script(
+                script.id, service=service, **_number_audio_tts_options(service)
+            )
+        except AutomationError as exc:
+            db.session.rollback()
+            errors.append(f'{service}: {exc}')
+            continue
+        flash(
+            f'Round {script.script_type} generated. Your global {script.script_type} is unchanged.',
+            'success',
+        )
+        break
+    else:
+        flash('Audio generation failed (' + '; '.join(errors) + ')', 'error')
+    return redirect(url_for('rounds.round_detail', round_id=round_id))
+
+
 @rounds_bp.route('/round/<int:round_id>/mp3', methods=['POST'])
 @login_required
 def round_mp3(round_id):
