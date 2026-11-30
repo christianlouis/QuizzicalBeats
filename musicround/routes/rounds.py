@@ -65,6 +65,49 @@ ROUND_SHARE_COMMENT_ROLES = {'comment', 'editor', 'producer', 'admin'}
 ROUND_MP3_DEFAULT_CLIP_SECONDS = 30.0
 ROUND_MP3_CLIP_FADE_MS = 750
 
+# Output format of generated round MP3s. Song previews arrive as lossy MP3s
+# already (Deezer: 128 kbps, 44.1 kHz stereo), so the round is decoded once,
+# assembled as PCM, and encoded exactly once at the highest MP3 quality. A
+# 128 kbps re-encode of a 128 kbps source smears transients audibly.
+ROUND_MP3_FRAME_RATE = 44100
+ROUND_MP3_CHANNELS = 2
+ROUND_MP3_SAMPLE_WIDTH = 2
+ROUND_MP3_DEFAULT_BITRATE = '320k'
+
+
+def _round_mp3_bitrate():
+    """Return the configured CBR bitrate for generated round MP3s."""
+    value = str(current_app.config.get('ROUND_MP3_BITRATE') or ROUND_MP3_DEFAULT_BITRATE).strip()
+    return value if re.fullmatch(r'\d{2,3}k', value) else ROUND_MP3_DEFAULT_BITRATE
+
+
+def _conform_round_audio(audio):
+    """Bring a segment to the round's PCM format before concatenation.
+
+    pydub concatenation upgrades every segment to the highest sample rate in
+    the mix with a simple linear resampler. Conforming each segment to
+    44.1 kHz stereo first means song previews, which already have that
+    format, are never resampled; only speech segments are converted.
+    """
+    if audio.frame_rate != ROUND_MP3_FRAME_RATE:
+        audio = audio.set_frame_rate(ROUND_MP3_FRAME_RATE)
+    if audio.channels != ROUND_MP3_CHANNELS:
+        audio = audio.set_channels(ROUND_MP3_CHANNELS)
+    if audio.sample_width != ROUND_MP3_SAMPLE_WIDTH:
+        audio = audio.set_sample_width(ROUND_MP3_SAMPLE_WIDTH)
+    return audio
+
+
+def _export_round_mp3(audio, path):
+    """Encode the assembled round once as high quality CBR MP3."""
+    return audio.export(
+        path,
+        format='mp3',
+        bitrate=_round_mp3_bitrate(),
+        # LAME's highest-quality psychoacoustic search (-q 0).
+        parameters=['-compression_level', '0'],
+    )
+
 
 def _round_clip_limit_ms():
     """Return the maximum length of one song clip in a generated round MP3.
@@ -242,6 +285,58 @@ def _deezer_preview_url(deezer_client, song):
             return candidate.get('preview')
     return None
 _INVALID_XML_CHARACTERS = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
+
+
+ROUND_PREVIEW_DEFAULT_SOURCES = ('apple', 'deezer')
+
+
+def _round_preview_sources():
+    """Return the preview sources to try, in order (default: Apple, then Deezer)."""
+    raw = current_app.config.get('ROUND_PREVIEW_SOURCES')
+    if raw is None or str(raw).strip() == '':
+        return list(ROUND_PREVIEW_DEFAULT_SOURCES)
+    sources = [part.strip().lower() for part in str(raw).split(',')]
+    sources = [source for source in sources if source in ROUND_PREVIEW_DEFAULT_SOURCES]
+    return list(dict.fromkeys(sources)) or list(ROUND_PREVIEW_DEFAULT_SOURCES)
+
+
+def _apple_preview_audio(song, temp_dir):
+    """Download and decode the Apple preview for ``song``; None if unavailable.
+
+    Apple previews are AAC at about 256 kbps and sound noticeably better than
+    Deezer's 128 kbps MP3 previews. Any failure falls back to Deezer.
+    """
+    from musicround.helpers.apple_previews import find_apple_preview
+
+    try:
+        match = find_apple_preview(
+            song.artist,
+            song.title,
+            duration_ms=getattr(song, 'duration_ms', None),
+            country=current_app.config.get('APPLE_PREVIEW_COUNTRY', 'DE'),
+        )
+        if not match:
+            current_app.logger.info('No Apple preview found for song %s (%s - %s)', song.id, song.artist, song.title)
+            return None
+        response = requests.get(match['previewUrl'], stream=True, timeout=30)
+        response.raise_for_status()
+        path = os.path.join(temp_dir, f'apple_{song.id}.m4a')
+        with open(path, 'wb') as handle:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    handle.write(chunk)
+        audio = AudioSegment.from_file(path)
+        current_app.logger.info(
+            'Using Apple preview for song %s: %s - %s (%s)',
+            song.id,
+            match.get('artistName'),
+            match.get('trackName'),
+            match.get('collectionName'),
+        )
+        return audio
+    except Exception as exc:
+        current_app.logger.warning('Apple preview failed for song %s, falling back: %s', song.id, exc)
+        return None
 
 
 def _round_xspf(round_obj, songs):
@@ -1646,9 +1741,9 @@ def round_mp3(round_id):
         outro_path = get_mp3_path(current_user, 'outro', round_id=round_id)
         replay_path = get_mp3_path(current_user, 'replay', round_id=round_id)
         
-        intro = AudioSegment.from_mp3(intro_path)
-        outro = AudioSegment.from_mp3(outro_path)
-        replay = AudioSegment.from_mp3(replay_path)
+        intro = _conform_round_audio(AudioSegment.from_mp3(intro_path))
+        outro = _conform_round_audio(AudioSegment.from_mp3(outro_path))
+        replay = _conform_round_audio(AudioSegment.from_mp3(replay_path))
         
         current_app.logger.info(f"Using MP3 files - Intro: {intro_path}, Outro: {outro_path}, Replay: {replay_path}")
     except Exception as e:
@@ -1682,6 +1777,7 @@ def round_mp3(round_id):
                 )
                 if used_service:
                     number_services = [used_service]
+                number_audio = _conform_round_audio(number_audio)
                 number_segments.append(number_audio)
             except Exception as e:
                 return _round_generation_failure_response(
@@ -1690,7 +1786,18 @@ def round_mp3(round_id):
                     ROUND_MP3_NUMBER_AUDIO_ERROR,
                 )
 
-            if song.deezer_id:
+            sources = _round_preview_sources()
+            apple_audio = _apple_preview_audio(song, temp_dir) if 'apple' in sources else None
+            if apple_audio is not None:
+                song_audio = _conform_round_audio(
+                    _level_song_preview_for_round(_cap_song_clip(apple_audio))
+                )
+                song_segments.append(song_audio)
+                combined_audio += number_audio
+                if i + 1 in hint_segments:
+                    combined_audio += _conform_round_audio(hint_segments[i + 1])
+                combined_audio += song_audio
+            elif song.deezer_id and 'deezer' in sources:
                 try:
                     # Fetch fresh preview URL from Deezer API
                     deezer_client = current_app.config['deezer']
@@ -1713,7 +1820,9 @@ def round_mp3(round_id):
                             temp_song_file.write(chunk)
 
                     source_audio = AudioSegment.from_mp3(temp_song_path)
-                    song_audio = _level_song_preview_for_round(_cap_song_clip(source_audio))
+                    song_audio = _conform_round_audio(
+                        _level_song_preview_for_round(_cap_song_clip(source_audio))
+                    )
                     current_app.logger.info(
                         "Leveled preview for song %s: %.2f dBFS / %.2f dB peak -> %.2f dBFS / %.2f dB peak",
                         song.id,
@@ -1727,7 +1836,7 @@ def round_mp3(round_id):
                     # Add to the combined audio for first playthrough
                     combined_audio += number_audio
                     if i + 1 in hint_segments:
-                        combined_audio += hint_segments[i + 1]
+                        combined_audio += _conform_round_audio(hint_segments[i + 1])
                     combined_audio += song_audio
                 except requests.exceptions.RequestException as e:
                     return _round_generation_failure_response(
@@ -1744,7 +1853,7 @@ def round_mp3(round_id):
             else:
                 return _round_generation_failure_response(
                     round_id,
-                    f"No Deezer ID available for {song.title}",
+                    f"No preview source available for {song.title} (tried: {', '.join(sources)})",
                     ROUND_MP3_PREVIEW_MISSING_ERROR,
                     status_code=422,
                 )
@@ -1762,7 +1871,7 @@ def round_mp3(round_id):
 
         # Export the combined audio to an MP3 file
         try:
-            combined_audio.export(mp3_file_path, format="mp3")
+            _export_round_mp3(combined_audio, mp3_file_path)
             # The S3 backend uses this ephemeral path only for rendering. Persist
             # the generated asset through the backend before reporting success.
             with open(mp3_file_path, "rb") as mp3_file:

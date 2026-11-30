@@ -1824,7 +1824,7 @@ class TestLegacyEmptyRoundRoutes:
         round_id = _create_round(app, [song_id], name='Generated MP3 Round')
         mp3_path = os.path.join(app.config['ROUND_MP3_DIR'], f'round_{round_id}.mp3')
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             with open(path, 'wb') as handle:
                 handle.write(b'NEW')
             return None
@@ -1871,7 +1871,7 @@ class TestLegacyEmptyRoundRoutes:
             round_obj.mp3_generated = True
             db.session.commit()
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             with open(path, 'wb') as handle:
                 handle.write(b'NEW')
             return None
@@ -2122,7 +2122,7 @@ class TestRoundMp3Hints:
                 return AudioSegment.silent(duration=100)
             return AudioSegment.silent(duration=1)
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             exported_lengths.append(len(segment))
             with open(path, 'wb') as handle:
                 handle.write(b'ID3')
@@ -2138,7 +2138,8 @@ class TestRoundMp3Hints:
 
         assert response.status_code == 200
         assert response.get_json()['success'] is True
-        assert exported_lengths == [67200]
+        # Speech segments are resampled to 44.1 kHz, which can round by a few ms.
+        assert len(exported_lengths) == 1 and abs(exported_lengths[0] - 67200) <= 5
 
     def test_round_mp3_inserts_selected_track_hint_before_first_play(self, app, client, tmp_path):
         """Generated MP3 duration should include selected hint audio once."""
@@ -2187,7 +2188,7 @@ class TestRoundMp3Hints:
             def iter_content(self, chunk_size=8192):
                 yield b'ID3'
 
-        def fake_export(segment, path, format='mp3'):
+        def fake_export(segment, path, format='mp3', **kwargs):
             exported_lengths.append(len(segment))
             with open(path, 'wb') as handle:
                 handle.write(b'ID3')
@@ -2203,7 +2204,7 @@ class TestRoundMp3Hints:
 
         assert response.status_code == 200
         assert response.get_json()['success'] is True
-        assert exported_lengths == [65200]
+        assert len(exported_lengths) == 1 and abs(exported_lengths[0] - 65200) <= 5
 
 
 class TestRoundEmailRoute:
@@ -2571,6 +2572,66 @@ class _DeezerSearchStub:
         return self.results
 
 
+class TestRoundMp3EncodingQuality:
+    def test_speech_is_conformed_to_song_format(self, app):
+        from musicround.routes.rounds import _conform_round_audio
+
+        speech = AudioSegment.silent(duration=1000, frame_rate=24000)
+        assert speech.channels == 1
+        conformed = _conform_round_audio(speech)
+        assert conformed.frame_rate == 44100
+        assert conformed.channels == 2
+        assert conformed.sample_width == 2
+
+    def test_song_in_round_format_is_not_resampled(self, app):
+        from musicround.routes.rounds import _conform_round_audio
+
+        song = AudioSegment.silent(duration=1000, frame_rate=44100).set_channels(2).set_sample_width(2)
+        assert _conform_round_audio(song) is song
+
+    def test_round_is_exported_once_at_high_bitrate(self, app, tmp_path):
+        from musicround.routes.rounds import _export_round_mp3
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k'
+            audio = AudioSegment.silent(duration=500)
+            with patch('pydub.audio_segment.AudioSegment.export') as mock_export:
+                _export_round_mp3(audio, str(tmp_path / 'round.mp3'))
+            kwargs = mock_export.call_args.kwargs
+            assert kwargs['format'] == 'mp3'
+            assert kwargs['bitrate'] == '320k'
+            assert kwargs['parameters'] == ['-compression_level', '0']
+
+    def test_invalid_bitrate_falls_back_to_320k(self, app):
+        from musicround.routes.rounds import _round_mp3_bitrate
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k; rm -rf /'
+            assert _round_mp3_bitrate() == '320k'
+            app.config['ROUND_MP3_BITRATE'] = '256k'
+            assert _round_mp3_bitrate() == '256k'
+
+    def test_exported_round_mp3_is_320k_cbr(self, app, tmp_path):
+        import subprocess
+        from musicround.routes.rounds import _export_round_mp3
+
+        with app.app_context():
+            app.config['ROUND_MP3_BITRATE'] = '320k'
+            from pydub.generators import Sine
+            audio = Sine(440).to_audio_segment(duration=2000).set_channels(2)
+            path = tmp_path / 'round.mp3'
+            _export_round_mp3(audio, str(path))
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+                 '-show_entries', 'stream=bit_rate,sample_rate,channels', '-of', 'csv=p=0', str(path)],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            sample_rate, channels, bit_rate = probe.split(',')
+            assert sample_rate == '44100'
+            assert channels == '2'
+            assert bit_rate == '320000'
+
+
 class TestRoundMp3ClipsAndAnnouncements:
     def test_long_preview_is_capped_to_configured_clip_length(self, app):
         from musicround.routes.rounds import _cap_song_clip
@@ -2730,3 +2791,97 @@ class TestRoundMp3ClipsAndAnnouncements:
         stub = _DeezerSearchStub([{'id': 2, 'title': 'Other', 'preview': 'https://x.test/a.mp3'}])
         with app.app_context():
             assert _deezer_preview_url(stub, song) is None
+
+
+class TestRoundMp3ApplePreviews:
+    def _setup(self, app, client, tmp_path):
+        _login(app, client)
+        song_id = _create_song(app, title='Apple Song')
+        round_id = _create_round(app, [song_id], name='Apple Round')
+        deezer_calls = []
+
+        class FakeDeezer:
+            def get_track(self, deezer_id):
+                deezer_calls.append(deezer_id)
+                return {'preview': 'https://example.test/preview.mp3'}
+
+        with app.app_context():
+            song = db.session.get(Song, song_id)
+            song.deezer_id = 321
+            db.session.commit()
+            app.config['ROUND_MP3_DIR'] = str(tmp_path)
+            app.config['ROUND_PREVIEW_SOURCES'] = 'apple,deezer'
+            app.config['deezer'] = FakeDeezer()
+        return round_id, deezer_calls
+
+    def _generate(self, client, round_id, apple_match):
+        exported = []
+        loaded_files = []
+
+        def fake_from_mp3(path):
+            path = str(path)
+            if 'song_' in path:
+                return AudioSegment.silent(duration=30000)
+            return AudioSegment.silent(duration=1000)
+
+        def fake_from_file(path, *args, **kwargs):
+            loaded_files.append(str(path))
+            return AudioSegment.silent(duration=29000)
+
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, chunk_size=8192):
+                yield b'data'
+
+        def fake_export(segment, path, format='mp3', **kwargs):
+            exported.append(len(segment))
+            with open(path, 'wb') as handle:
+                handle.write(b'ID3')
+
+        with patch('musicround.helpers.apple_previews.find_apple_preview', return_value=apple_match), \
+                patch('musicround.routes.rounds.AudioSegment.from_mp3', side_effect=fake_from_mp3), \
+                patch('musicround.routes.rounds.AudioSegment.from_file', side_effect=fake_from_file), \
+                patch('musicround.routes.rounds.requests.get', return_value=FakeResponse()), \
+                patch('pydub.audio_segment.AudioSegment.export', fake_export):
+            response = client.post(
+                f'/rounds/round/{round_id}/mp3',
+                headers={'X-Requested-With': 'XMLHttpRequest'},
+            )
+        return response, exported, loaded_files
+
+    def test_apple_preview_is_preferred_over_deezer(self, app, client, tmp_path):
+        round_id, deezer_calls = self._setup(app, client, tmp_path)
+        match = {
+            'previewUrl': 'https://audio-ssl.itunes.apple.com/preview.m4a',
+            'artistName': 'Test Artist',
+            'trackName': 'Apple Song',
+        }
+        response, exported, loaded_files = self._generate(client, round_id, match)
+
+        assert response.status_code == 200
+        assert response.get_json()['success'] is True
+        assert deezer_calls == []
+        assert len(loaded_files) == 1 and loaded_files[0].endswith('.m4a')
+        assert len(exported) == 1
+
+    def test_deezer_is_used_when_apple_has_no_match(self, app, client, tmp_path):
+        round_id, deezer_calls = self._setup(app, client, tmp_path)
+        response, exported, loaded_files = self._generate(client, round_id, None)
+
+        assert response.status_code == 200
+        assert deezer_calls == [321]
+        assert loaded_files == []
+        assert len(exported) == 1
+
+    def test_preview_sources_config(self, app):
+        from musicround.routes.rounds import _round_preview_sources
+
+        with app.app_context():
+            app.config['ROUND_PREVIEW_SOURCES'] = ''
+            assert _round_preview_sources() == ['apple', 'deezer']
+            app.config['ROUND_PREVIEW_SOURCES'] = 'deezer'
+            assert _round_preview_sources() == ['deezer']
+            app.config['ROUND_PREVIEW_SOURCES'] = 'spotify, nonsense'
+            assert _round_preview_sources() == ['apple', 'deezer']

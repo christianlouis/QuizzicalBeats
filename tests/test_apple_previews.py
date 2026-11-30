@@ -1,0 +1,85 @@
+"""Tests for Apple (iTunes) preview matching."""
+
+from unittest.mock import MagicMock
+
+from musicround.helpers.apple_previews import find_apple_preview, score_candidate
+
+
+def _result(**overrides):
+    base = {
+        'kind': 'song',
+        'artistName': 'a-ha',
+        'trackName': 'Take On Me',
+        'collectionName': 'Hunting High and Low',
+        'previewUrl': 'https://audio-ssl.itunes.apple.com/itunes-assets/preview.m4a',
+        'releaseDate': '1985-06-01T07:00:00Z',
+        'trackTimeMillis': 225000,
+    }
+    base.update(overrides)
+    return base
+
+
+def _session(results):
+    response = MagicMock()
+    response.json.return_value = {'results': results}
+    response.raise_for_status.return_value = None
+    session = MagicMock()
+    session.get.return_value = response
+    return session
+
+
+def test_original_beats_live_and_karaoke_versions():
+    results = [
+        _result(trackName='Take On Me (Live)', collectionName='MTV Unplugged', releaseDate='2017-10-06T07:00:00Z'),
+        _result(artistName='Karaoke Stars', trackName='Take On Me'),
+        _result(),
+    ]
+    match = find_apple_preview('a-ha', 'Take On Me', session=_session(results))
+    assert match['collectionName'] == 'Hunting High and Low'
+
+
+def test_title_with_suffix_and_feat_artist_matches():
+    candidate = _result(
+        artistName='Whitney Houston',
+        trackName='I Wanna Dance with Somebody (Who Loves Me)',
+        collectionName='Whitney',
+    )
+    assert score_candidate(candidate, artist='Whitney Houston', title='I Wanna Dance With Somebody') is not None
+    slash = _result(artistName='Slash feat. Myles Kennedy & The Conspirators', trackName='Anastasia')
+    assert score_candidate(slash, artist='Slash', title='Anastasia') is not None
+
+
+def test_wrong_title_or_artist_is_rejected():
+    assert score_candidate(_result(trackName='The Sun Always Shines on T.V.'), artist='a-ha', title='Take On Me') is None
+    assert score_candidate(_result(artistName='Somebody Else'), artist='a-ha', title='Take On Me') is None
+
+
+def test_non_apple_preview_host_is_rejected():
+    candidate = _result(previewUrl='https://evil.example/preview.m4a')
+    assert score_candidate(candidate, artist='a-ha', title='Take On Me') is None
+
+
+def test_umlauts_match():
+    candidate = _result(artistName='Helene Fischer', trackName='Was hast du mit mir gemacht', collectionName='Single')
+    assert score_candidate(candidate, artist='Helene Fischer', title='Was hast du mit mir gemacht') is not None
+    candidate = _result(artistName='Die Ärzte', trackName='Schrei nach Liebe')
+    assert score_candidate(candidate, artist='Die Ärzte', title='Schrei nach Liebe') is not None
+
+
+def test_no_results_returns_none():
+    assert find_apple_preview('a-ha', 'Take On Me', session=_session([])) is None
+    assert find_apple_preview('', 'Take On Me', session=_session([_result()])) is None
+
+
+def test_search_uses_country_and_song_entity():
+    session = _session([_result()])
+    find_apple_preview('a-ha', 'Take On Me', country='DE', session=session)
+    params = session.get.call_args.kwargs['params']
+    assert params['entity'] == 'song'
+    assert params['country'] == 'DE'
+    assert 'a ha' in params['term'] and 'take on me' in params['term']
+
+
+def test_artist_must_match_whole_words():
+    candidate = _result(artistName='Queensryche', trackName="Don't Stop Me Now")
+    assert score_candidate(candidate, artist='Queen', title="Don't Stop Me Now") is None

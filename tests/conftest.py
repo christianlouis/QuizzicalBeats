@@ -48,6 +48,9 @@ def app(monkeypatch):
         'ROUND_MP3_DIR': os.path.join(tmpdir, 'rounds'),
         'ROUND_PDF_DIR': os.path.join(tmpdir, 'pdfs'),
         'WTF_CSRF_ENABLED': False,  # Disable CSRF for testing
+        # Keep network-free round MP3 tests on the Deezer path; Apple
+        # preview tests opt in explicitly.
+        'ROUND_PREVIEW_SOURCES': 'deezer',
     }
     app.config.update(test_config)
     os.makedirs(app.config['ROUND_MP3_DIR'], exist_ok=True)
