@@ -22,6 +22,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
+from werkzeug.utils import secure_filename
 from flask import current_app, has_app_context
 from flask_login import login_user, logout_user
 from pydub import AudioSegment
@@ -54,6 +55,7 @@ from musicround.helpers.spotify_archive import (
 )
 from musicround.helpers.round_notifications import send_round_blocked_notification
 from musicround.helpers.paths import app_data_path
+from musicround.helpers.audio_store import restore_data_audio
 from musicround.helpers.storage_health import (
     check_round_artifact_storage,
     require_round_artifact_storage,
@@ -5367,7 +5369,9 @@ def _round_audio_components(
         for script in _selected_track_hint_scripts(round_id):
             if not script.cue_position:
                 continue
-            path = app_data_path(script.generated_mp3_path)
+            path = restore_data_audio(script.generated_mp3_path) or app_data_path(
+                script.generated_mp3_path
+            )
             try:
                 components["hint_audio_ms"][script.cue_position] = len(AudioSegment.from_mp3(path))
             except Exception as exc:
@@ -8014,6 +8018,22 @@ def update_round_audio_script(
     return {"script": _audio_script_summary(script)}
 
 
+def _script_audio_fingerprint(
+    script: RoundAudioScript,
+    service: str,
+    voice: str | None,
+    model: str | None,
+    stability: float | None,
+    similarity: float | None,
+) -> str:
+    """Short hash of everything that changes the generated audio."""
+    payload = json.dumps(
+        [script.text, service, voice, model, stability, similarity],
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
 def generate_tts_from_script(
     script_id: int,
     service: str = "openai",
@@ -8021,24 +8041,39 @@ def generate_tts_from_script(
     model: str | None = None,
     stability: float | None = None,
     similarity: float | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Generate round-specific audio from an approved stored script.
 
     Intro, replay and outro audio is stored per round and only used for that
     round's MP3, so the user's global intro/replay/outro stays untouched.
+
+    The file name holds a hash of the text and voice settings, and the file
+    is kept in the durable artifact store. Asking again for the same text and
+    voice reuses the stored audio instead of spending TTS credits, unless
+    ``force`` is set.
     """
     script = db.session.get(RoundAudioScript, script_id)
     if not script:
         raise AutomationError(f"RoundAudioScript {script_id} was not found.")
-    if script.status not in {"approved", "reviewed"}:
+    if script.status not in {"approved", "reviewed", "used"}:
         raise AutomationError("Script must be reviewed or approved before TTS generation.")
     user_id = script.user_id or (script.round.user_id if script.round else None)
     if user_id is None:
         raise AutomationError("Script has no user or round owner for audio assignment.")
 
+    user = _find_user(user_id)
+    fingerprint = _script_audio_fingerprint(script, service, voice, model, stability, similarity)
     if script.script_type == "track_hint":
-        user = _find_user(user_id)
-        mp3_type = f"round_{script.round_id}_hint_{script.cue_position or script.id}"
+        mp3_type = f"round_{script.round_id}_hint_{script.cue_position or script.id}_{fingerprint}"
+    else:
+        mp3_type = f"round_{script.round_id}_{script.script_type}_{fingerprint}"
+
+    stored_path = os.path.join("custommp3", secure_filename(user.username), f"{mp3_type}.mp3")
+    reused = not force and restore_data_audio(stored_path) is not None
+    if reused:
+        path = stored_path
+    else:
         path = generate_tts_mp3(
             text=script.text,
             username=user.username,
@@ -8051,30 +8086,13 @@ def generate_tts_from_script(
         )
         if not path:
             raise AutomationError("TTS generation failed.")
-        generated = {
-            "user_id": user.id,
-            "mp3_type": script.script_type,
-            "path": path,
-        }
-    else:
-        user = _find_user(user_id)
-        path = generate_tts_mp3(
-            text=script.text,
-            username=user.username,
-            mp3_type=f"round_{script.round_id}_{script.script_type}",
-            service=service,
-            voice=voice,
-            model=model,
-            stability=stability,
-            similarity=similarity,
-        )
-        if not path:
-            raise AutomationError("TTS generation failed.")
-        generated = {
-            "user_id": user.id,
-            "mp3_type": script.script_type,
-            "path": path,
-        }
+    generated = {
+        "user_id": user.id,
+        "mp3_type": script.script_type,
+        "path": path,
+        "reused": reused,
+    }
+    if script.script_type != "track_hint":
         # Only one intro/replay/outro per round is played.
         RoundAudioScript.query.filter(
             RoundAudioScript.round_id == script.round_id,

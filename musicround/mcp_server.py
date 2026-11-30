@@ -1154,8 +1154,12 @@ def generate_tts_from_script(
     model: str | None = None,
     stability: float | None = None,
     similarity: float | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """Generate round-specific intro/replay/outro or hint audio from a reviewed or approved script (the user's global audio stays unchanged)."""
+    """Generate round-specific intro/replay/outro or hint audio from a reviewed or approved script (the user's global audio stays unchanged).
+
+    The audio is stored durably with the round. Calling again with the same text and voice reuses the stored file (no TTS credits) unless force=true.
+    """
     return _with_app_context(
         automation.generate_tts_from_script,
         script_id=script_id,
@@ -1164,6 +1168,7 @@ def generate_tts_from_script(
         model=model,
         stability=stability,
         similarity=similarity,
+        force=force,
     )
 
 
