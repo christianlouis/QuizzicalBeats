@@ -144,33 +144,50 @@ def _number_audio_tts_options(service):
     return options
 
 
-def _number_announcement_audio(number):
+def _bundled_announcement_count():
+    """Number of consecutive bundled announcements (1.mp3, 2.mp3, ...)."""
+    count = 0
+    while os.path.exists(
+        os.path.join(current_app.root_path, 'static', 'audio', f'{count + 1}.mp3')
+    ):
+        count += 1
+    return count
+
+
+def _number_announcement_audio(number, use_bundled=True, services=None):
     """Load the spoken announcement for track ``number``.
 
-    Bundled announcements exist for the first tracks only. For higher track
-    numbers the announcement is generated once with text-to-speech and cached
-    next to the generated round files, so rounds with more tracks still work.
+    Bundled announcements exist for the first tracks only. Other announcements
+    are generated once with text-to-speech and cached next to the generated
+    round files. Callers that need more tracks than are bundled pass
+    ``use_bundled=False`` so every number in a round comes from one voice.
     """
+    audio, _service = _number_announcement_audio_with_service(number, use_bundled, services)
+    return audio
+
+
+def _number_announcement_audio_with_service(number, use_bundled=True, services=None):
+    """Like ``_number_announcement_audio`` but also return the TTS service used."""
     static_path = os.path.join(current_app.root_path, 'static', 'audio', f'{number}.mp3')
-    if os.path.exists(static_path):
-        return AudioSegment.from_mp3(static_path)
+    if use_bundled and os.path.exists(static_path):
+        return AudioSegment.from_mp3(static_path), None
+
+    from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
 
     cache_dir = os.path.join(
         current_app.config.get('ROUND_MP3_DIR', app_data_path('rounds')), 'number_audio'
     )
-    # English only, like the bundled announcements for the first tracks.
-    cache_path = os.path.join(cache_dir, f'{number}_en.mp3')
-    if os.path.exists(cache_path):
-        return AudioSegment.from_mp3(cache_path)
-
-    from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
-
     text = f'Number {number}.'
     username = getattr(current_user, 'username', None) or 'system'
-    mp3_type = f'number_{number}_en'
     tried = []
-    for service in _number_audio_tts_services():
+    for service in services if services is not None else _number_audio_tts_services():
         options = _number_audio_tts_options(service)
+        voice_key = re.sub(r'[^A-Za-z0-9]+', '-', options.get('voice') or 'default')
+        # The cache name holds service and voice so voices never get mixed.
+        cache_path = os.path.join(cache_dir, f'{number}_en_{service}_{voice_key}.mp3')
+        if os.path.exists(cache_path):
+            return AudioSegment.from_mp3(cache_path), service
+        mp3_type = f'number_{number}_en'
         try:
             ok = generate_tts_mp3(text, username, mp3_type, service=service, **options)
         except Exception as exc:  # pragma: no cover - defensive, helper logs itself
@@ -178,17 +195,15 @@ def _number_announcement_audio(number):
             ok = None
         tried.append(service)
         if ok:
-            break
+            generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
+            os.makedirs(cache_dir, exist_ok=True)
+            shutil.copyfile(generated_path, cache_path)
+            return AudioSegment.from_mp3(cache_path), service
         current_app.logger.warning('Number audio TTS via %s failed for track %s', service, number)
-    else:
-        raise FileNotFoundError(
-            f'No announcement audio for track {number}: text-to-speech failed '
-            f'(tried: {", ".join(tried) or "no TTS service configured"})'
-        )
-    generated_path = os.path.join(get_user_mp3_directory(username), f'{mp3_type}.mp3')
-    os.makedirs(cache_dir, exist_ok=True)
-    shutil.copyfile(generated_path, cache_path)
-    return AudioSegment.from_mp3(cache_path)
+    raise FileNotFoundError(
+        f'No announcement audio for track {number}: text-to-speech failed '
+        f'(tried: {", ".join(tried) or "no TTS service configured"})'
+    )
 
 
 def _deezer_preview_url(deezer_client, song):
@@ -1640,10 +1655,19 @@ def round_mp3(round_id):
         number_segments = []
         hint_segments = _selected_track_hint_audio(round_id)
 
+        # Use the bundled announcements only when they cover every track;
+        # otherwise generate all of them so they share one voice.
+        use_bundled = len(songs) <= _bundled_announcement_count()
+        number_services = None
+
         # First pass - append each song's preview with number announcements
         for i, song in enumerate(songs):
             try:
-                number_audio = _number_announcement_audio(i + 1)
+                number_audio, used_service = _number_announcement_audio_with_service(
+                    i + 1, use_bundled=use_bundled, services=number_services
+                )
+                if used_service:
+                    number_services = [used_service]
                 number_segments.append(number_audio)
             except Exception as e:
                 return _round_generation_failure_response(

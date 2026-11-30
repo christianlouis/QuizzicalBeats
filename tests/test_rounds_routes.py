@@ -2616,7 +2616,7 @@ class TestRoundMp3ClipsAndAnnouncements:
 
             assert len(first) > 0 and len(second) > 0
             assert tts.call_count == 1
-            assert (tmp_path / 'rounds' / 'number_audio' / '9_en.mp3').exists()
+            assert list((tmp_path / 'rounds' / 'number_audio').glob('9_en_elevenlabs_*.mp3'))
 
     def test_number_announcement_falls_back_to_next_tts_service(self, app, tmp_path):
         from musicround.routes import rounds as rounds_module
@@ -2670,6 +2670,36 @@ class TestRoundMp3ClipsAndAnnouncements:
                 app.config[key] = None
             with pytest.raises(FileNotFoundError, match='no TTS service configured'):
                 rounds_module._number_announcement_audio(11)
+
+    def test_number_announcement_skips_bundled_file_when_asked(self, app, tmp_path):
+        """Rounds longer than the bundled set generate every number in one voice."""
+        from musicround.routes import rounds as rounds_module
+
+        user_dir = tmp_path / 'user'
+        user_dir.mkdir()
+        texts = []
+
+        def fake_tts(text, username, mp3_type, service='polly', **kwargs):
+            texts.append((text, service))
+            AudioSegment.silent(duration=300).export(user_dir / f'{mp3_type}.mp3', format='mp3')
+            return f'custommp3/{username}/{mp3_type}.mp3'
+
+        with app.test_request_context():
+            app.config['ROUND_MP3_DIR'] = str(tmp_path / 'rounds')
+            app.config['ELEVENLABS_API_KEY'] = 'test-key'
+            assert rounds_module._bundled_announcement_count() == 8
+            with (
+                patch('musicround.helpers.utils.generate_tts_mp3', side_effect=fake_tts),
+                patch('musicround.helpers.utils.get_user_mp3_directory', return_value=str(user_dir)),
+            ):
+                _audio, service = rounds_module._number_announcement_audio_with_service(
+                    1, use_bundled=False
+                )
+                rounds_module._number_announcement_audio_with_service(
+                    9, use_bundled=False, services=[service]
+                )
+
+        assert texts == [('Number 1.', 'elevenlabs'), ('Number 9.', 'elevenlabs')]
 
     def test_bundled_number_announcement_is_used_without_tts(self, app):
         from musicround.routes import rounds as rounds_module
