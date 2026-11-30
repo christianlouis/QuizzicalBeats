@@ -63,12 +63,6 @@ ROUND_SHARE_COMMENT_ROLES = {'comment', 'editor', 'producer', 'admin'}
 
 ROUND_MP3_DEFAULT_CLIP_SECONDS = 30.0
 ROUND_MP3_CLIP_FADE_MS = 750
-NUMBER_WORDS_DE = {
-    1: 'eins', 2: 'zwei', 3: 'drei', 4: 'vier', 5: 'fünf', 6: 'sechs', 7: 'sieben',
-    8: 'acht', 9: 'neun', 10: 'zehn', 11: 'elf', 12: 'zwölf', 13: 'dreizehn',
-    14: 'vierzehn', 15: 'fünfzehn', 16: 'sechzehn', 17: 'siebzehn', 18: 'achtzehn',
-    19: 'neunzehn', 20: 'zwanzig',
-}
 
 
 def _round_clip_limit_ms():
@@ -131,7 +125,7 @@ def _number_audio_tts_services():
 
 
 def _number_audio_tts_options(service):
-    """Voice/model for number announcements (bilingual text)."""
+    """Voice/model for generated announcements (system default voice)."""
     options = {}
     try:
         if SystemSetting.get('default_tts_service') == service:
@@ -146,7 +140,6 @@ def _number_audio_tts_options(service):
     if service == 'elevenlabs' and options.get('model', '').startswith('eleven_mono'):
         options.pop('model')
     if service == 'elevenlabs':
-        # The announcement mixes German and English.
         options.setdefault('model', 'eleven_multilingual_v2')
     return options
 
@@ -165,16 +158,16 @@ def _number_announcement_audio(number):
     cache_dir = os.path.join(
         current_app.config.get('ROUND_MP3_DIR', app_data_path('rounds')), 'number_audio'
     )
-    cache_path = os.path.join(cache_dir, f'{number}.mp3')
+    # English only, like the bundled announcements for the first tracks.
+    cache_path = os.path.join(cache_dir, f'{number}_en.mp3')
     if os.path.exists(cache_path):
         return AudioSegment.from_mp3(cache_path)
 
     from musicround.helpers.utils import generate_tts_mp3, get_user_mp3_directory
 
-    word_de = NUMBER_WORDS_DE.get(number, str(number))
-    text = f'Nummer {word_de}. Number {number}.'
+    text = f'Number {number}.'
     username = getattr(current_user, 'username', None) or 'system'
-    mp3_type = f'number_{number}'
+    mp3_type = f'number_{number}_en'
     tried = []
     for service in _number_audio_tts_services():
         options = _number_audio_tts_options(service)

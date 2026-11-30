@@ -2597,7 +2597,7 @@ class TestRoundMp3ClipsAndAnnouncements:
         user_dir.mkdir()
 
         def fake_tts(text, username, mp3_type, service='polly', **kwargs):
-            assert 'neun' in text and 'Number 9' in text
+            assert text == 'Number 9.'
             AudioSegment.silent(duration=500).export(user_dir / f'{mp3_type}.mp3', format='mp3')
             return f'custommp3/{username}/{mp3_type}.mp3'
 
@@ -2616,7 +2616,7 @@ class TestRoundMp3ClipsAndAnnouncements:
 
             assert len(first) > 0 and len(second) > 0
             assert tts.call_count == 1
-            assert (tmp_path / 'rounds' / 'number_audio' / '9.mp3').exists()
+            assert (tmp_path / 'rounds' / 'number_audio' / '9_en.mp3').exists()
 
     def test_number_announcement_falls_back_to_next_tts_service(self, app, tmp_path):
         from musicround.routes import rounds as rounds_module
