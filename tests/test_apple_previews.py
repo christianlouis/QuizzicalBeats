@@ -83,3 +83,24 @@ def test_search_uses_country_and_song_entity():
 def test_artist_must_match_whole_words():
     candidate = _result(artistName='Queensryche', trackName="Don't Stop Me Now")
     assert score_candidate(candidate, artist='Queen', title="Don't Stop Me Now") is None
+
+
+def test_live_versions_are_rejected_so_deezer_is_used():
+    roxy = _result(
+        artistName='Slash feat. Myles Kennedy & The Conspirators',
+        trackName='World On Fire (Live at the Roxy 09.25.14)',
+        collectionName='Live at the Roxy 09.25.14',
+    )
+    assert score_candidate(roxy, artist='Slash', title='World on Fire') is None
+    kinks = _result(
+        artistName='The Kinks',
+        trackName='Lola (Live)',
+        collectionName='In Concert at The Hippodrome Theatre, 1974 (At the BBC)',
+    )
+    assert score_candidate(kinks, artist='The Kinks', title='Lola') is None
+    assert find_apple_preview('Slash', 'World on Fire', session=_session([roxy])) is None
+
+
+def test_live_version_is_kept_when_the_stored_title_is_live():
+    candidate = _result(trackName='Take On Me (Live)', collectionName='Live Album')
+    assert score_candidate(candidate, artist='a-ha', title='Take On Me (Live)') is not None
