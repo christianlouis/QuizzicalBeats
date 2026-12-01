@@ -104,3 +104,23 @@ def test_live_versions_are_rejected_so_deezer_is_used():
 def test_live_version_is_kept_when_the_stored_title_is_live():
     candidate = _result(trackName='Take On Me (Live)', collectionName='Live Album')
     assert score_candidate(candidate, artist='a-ha', title='Take On Me (Live)') is not None
+
+
+def test_alternate_versions_and_takes_are_rejected():
+    for name in ('Lola (Alternate Version)', 'Lola (Take 2)', 'Lola - Demo Version', 'Lola (Mono Mix, Alternate Take)',
+                 'Lola (Extended Version)', 'Lola (Early Version)'):
+        candidate = _result(artistName='The Kinks', trackName=name, collectionName='Lola Versus Powerman (Deluxe)')
+        assert score_candidate(candidate, artist='The Kinks', title='Lola') is None, name
+
+
+def test_plain_version_labels_and_take_in_core_title_are_kept():
+    for name in ('Lola (Single Version)', 'Lola (Album Version)', 'Lola (Radio Version)', 'Lola (2020 Stereo Remaster)'):
+        candidate = _result(artistName='The Kinks', trackName=name, collectionName='Lola Versus Powerman')
+        assert score_candidate(candidate, artist='The Kinks', title='Lola') is not None, name
+    assert score_candidate(_result(), artist='a-ha', title='Take On Me') is not None
+
+
+def test_far_off_duration_is_rejected():
+    candidate = _result(trackTimeMillis=225000)
+    assert score_candidate(candidate, artist='a-ha', title='Take On Me', duration_ms=225000 + 31000) is None
+    assert score_candidate(candidate, artist='a-ha', title='Take On Me', duration_ms=225000 + 20000) is not None
