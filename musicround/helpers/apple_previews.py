@@ -16,10 +16,16 @@ import requests
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 ITUNES_PREVIEW_HOSTS = (".apple.com", ".mzstatic.com")
 
-# Versions that are almost never the one a quiz wants, unless the stored
-# title asks for them explicitly.
+# Versions a quiz never wants unless the stored title asks for them. Such
+# Apple results are rejected so the round falls back to Deezer, which plays
+# the track the song was imported with (usually the studio version).
 _UNWANTED_VERSION_WORDS = (
     "live",
+    "in concert",
+    "concert",
+    "bbc",
+    "session",
+    "sessions",
     "karaoke",
     "remix",
     "instrumental",
@@ -90,7 +96,7 @@ def score_candidate(candidate: dict, *, artist: str, title: str, duration_ms: in
     version_text = _normalize(f"{candidate.get('trackName')} {candidate.get('collectionName')}")
     for word in _UNWANTED_VERSION_WORDS:
         if _has_word(version_text, _normalize(word)) and not _has_word(full_wanted, _normalize(word)):
-            score -= 40
+            return None
     if _normalize(candidate.get("artistName")) == wanted_artist:
         score += 10
     collection = _normalize(candidate.get("collectionName"))
