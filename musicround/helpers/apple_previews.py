@@ -40,7 +40,16 @@ _UNWANTED_VERSION_WORDS = (
     "demo",
     "made famous",
     "originally performed",
+    "alternate",
+    "alternative",
+    "outtake",
+    "rehearsal",
 )
+# "... Version" labels that still mean the well-known recording.
+_ALLOWED_VERSION_LABELS = ("single", "album", "radio", "original", "stereo", "mono", "lp", "7", "remastered", "remaster")
+# Apple tracks this much longer or shorter than the stored song are a
+# different recording (extended, edit, alternate take), not the one we want.
+MAX_DURATION_DIFF_S = 30
 _COMPILATION_WORDS = ("hits", "best of", "greatest", "collection", "compilation", "soundtrack", "various")
 
 
@@ -70,6 +79,26 @@ def _has_word(text: str, word: str) -> bool:
     return re.search(rf"\b{re.escape(word)}\b", text) is not None
 
 
+def _title_extras(value: Any) -> str:
+    """The bracketed and " - " suffix parts of a track name, normalized."""
+    text = str(value or "")
+    parts = re.findall(r"[\(\[](.*?)[\)\]]", text)
+    dash = re.split(r"\s+-\s+", re.sub(r"[\(\[].*?[\)\]]", " ", text), maxsplit=1)
+    if len(dash) > 1:
+        parts.append(dash[1])
+    return _normalize(" ".join(parts))
+
+
+def _is_unwanted_variant(extras: str, wanted_extras: str) -> bool:
+    """True for alternate takes and odd "... Version" labels in the title suffix."""
+    if re.search(r"\b(?:take|takes)\b", extras) and not re.search(r"\btakes?\b", wanted_extras):
+        return True
+    for label in re.findall(r"\b([a-z0-9]+)\s+version\b", extras):
+        if label not in _ALLOWED_VERSION_LABELS and not _has_word(wanted_extras, f"{label} version"):
+            return True
+    return False
+
+
 def _is_apple_preview_url(url: Any) -> bool:
     match = re.match(r"^https://([^/]+)/", str(url or ""))
     return bool(match) and match.group(1).lower().endswith(ITUNES_PREVIEW_HOSTS)
@@ -96,6 +125,11 @@ def score_candidate(candidate: dict, *, artist: str, title: str, duration_ms: in
     version_text = _normalize(f"{candidate.get('trackName')} {candidate.get('collectionName')}")
     for word in _UNWANTED_VERSION_WORDS:
         if _has_word(version_text, _normalize(word)) and not _has_word(full_wanted, _normalize(word)):
+            return None
+    if _is_unwanted_variant(_title_extras(candidate.get("trackName")), _title_extras(title)):
+        return None
+    if duration_ms and candidate.get("trackTimeMillis"):
+        if abs(int(candidate["trackTimeMillis"]) - int(duration_ms)) / 1000 > MAX_DURATION_DIFF_S:
             return None
     if _normalize(candidate.get("artistName")) == wanted_artist:
         score += 10
