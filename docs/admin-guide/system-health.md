@@ -151,11 +151,22 @@ For unauthenticated uptime and deployment checks, use:
 curl -fsS https://your-qb-host.example/healthz
 ```
 
-The endpoint returns a credential-safe JSON payload with version, database,
-artifact storage, Spotify configuration, and email configuration status. It
-returns HTTP 503 only for critical failures such as database or artifact
-storage outages; optional integration warnings remain visible in the payload
-without taking the app out of rotation.
+Anonymous callers get only `{"status": "ok", "ok": true}` (HTTP 200) or
+`{"status": "degraded", "ok": false}` (HTTP 503). The result is cached per
+process for `HEALTHZ_CACHE_SECONDS` (default 60; failures for at most 10
+seconds), so probes do not run the S3 write check on every request.
+
+Admins (logged in) and callers sending a valid `X-Automation-Token` header get
+the full, freshly computed payload with version, database, artifact storage,
+Spotify configuration, and email configuration status:
+
+```bash
+curl -fsS -H "X-Automation-Token: $AUTOMATION_TOKEN" https://your-qb-host.example/healthz
+```
+
+It returns HTTP 503 only for critical failures such as database or artifact
+storage outages; optional integration warnings remain visible in the detailed
+payload without taking the app out of rotation.
 
 For command-line health checks, you can use:
 

@@ -737,10 +737,13 @@ Import songs from a Spotify playlist.
 GET /healthz
 ```
 
-Get public-safe uptime and dependency health information. This endpoint does
-not require login and must not expose tokens, passwords, or full database URIs.
+Uptime and dependency health. Without authentication the response is only
+`{"status": "ok", "ok": true}` (200) or `{"status": "degraded", "ok": false}`
+(503), cached for up to `HEALTHZ_CACHE_SECONDS` (default 60). Admin sessions and
+requests with a valid `X-Automation-Token` header receive the detailed report
+below. It never exposes tokens, passwords, or full database URIs.
 
-**Response:**
+**Detailed response (admin or automation token):**
 ```json
 {
   "ok": true,
