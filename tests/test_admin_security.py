@@ -210,3 +210,33 @@ def test_admin_user_action_failures_hide_exception_details(app, monkeypatch):
     assert 'database down' not in rendered
     assert 'admin-user-secret' not in rendered
     assert 'traceback' not in rendered
+
+
+def test_file_admin_and_index_require_admin(app, client):
+    for path in ('/admin/', '/admin/static_audio_files/', '/admin/user_mp3_files/',
+                 '/admin/user_mp3_files/upload/', '/admin/static_audio_files/upload/'):
+        response = client.get(path)
+        assert response.status_code in (302, 401, 403), path
+        assert 'MusicRound Admin' not in response.get_data(as_text=True)
+
+    response = client.post('/admin/user_mp3_files/delete/', data={'path': 'intro.mp3'})
+    assert response.status_code in (302, 400, 401, 403)
+
+
+def test_file_admin_blocks_logged_in_non_admin(app, client):
+    with app.app_context():
+        user = User(username='plain_user_fa', email='plain_user_fa@example.com', is_admin=False)
+        user.password = 'UserPass123!'
+        db.session.add(user)
+        db.session.commit()
+    client.post('/users/login', data={'username': 'plain_user_fa', 'password': 'UserPass123!'})
+    response = client.get('/admin/user_mp3_files/')
+    assert response.status_code == 302
+
+
+def test_file_admin_accessible_for_admin_and_only_mp3(app, client):
+    from musicround.routes.db_admin import AuthFileAdmin
+    assert AuthFileAdmin.allowed_extensions == ('mp3',)
+    _login_admin(app, client)
+    response = client.get('/admin/user_mp3_files/')
+    assert response.status_code == 200

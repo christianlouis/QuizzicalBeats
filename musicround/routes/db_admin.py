@@ -1,5 +1,5 @@
 from flask import Blueprint, redirect, url_for, flash, jsonify
-from flask_admin import Admin, BaseView, expose
+from flask_admin import Admin, AdminIndexView, BaseView, expose
 from flask_admin.contrib.sqla import ModelView
 from flask_admin.contrib.fileadmin import FileAdmin
 from flask_admin.menu import MenuLink
@@ -223,6 +223,37 @@ class SeedSourceRunModelView(AuthModelView):
 # Initialize the admin interface
 admin = None
 
+class AuthFileAdmin(FileAdmin):
+    """FileAdmin restricted to admins and to MP3 files.
+
+    Flask-Admin's FileAdmin is accessible to everyone by default and allows
+    upload/delete/rename/mkdir of any extension, so it must never be added
+    without this guard.
+    """
+
+    allowed_extensions = ('mp3',)
+    can_mkdir = False
+    can_rename = False
+
+    def is_accessible(self):
+        return current_user.is_authenticated and current_user.is_admin
+
+    def inaccessible_callback(self, name, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect(url_for('users.login'))
+        return redirect(url_for('core.index'))
+
+
+class AuthAdminIndexView(AdminIndexView):
+    def is_accessible(self):
+        return current_user.is_authenticated and current_user.is_admin
+
+    def inaccessible_callback(self, name, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect(url_for('users.login'))
+        return redirect(url_for('core.index'))
+
+
 def init_admin(app):
     """Initialize the admin interface with the Flask app."""
     global admin
@@ -236,14 +267,16 @@ def init_admin(app):
             app,
             name='MusicRound Admin',
             theme=Bootstrap4Theme(swatch='cerulean'),
-            url='/admin'
+            url='/admin',
+            index_view=AuthAdminIndexView(url='/admin'),
         )
     else:
         admin = Admin(
             app,
             name='MusicRound Admin',
             template_mode='bootstrap3',
-            url='/admin'
+            url='/admin',
+            index_view=AuthAdminIndexView(url='/admin'),
         )
     
     # Add model views
@@ -265,11 +298,11 @@ def init_admin(app):
     
     # Add file admin for audio files
     path = os.path.join(os.path.dirname(__file__), '../static/audio')
-    admin.add_view(FileAdmin(path, '/static/audio/', name='Audio Files', category="System", endpoint='static_audio_files'))
+    admin.add_view(AuthFileAdmin(path, '/static/audio/', name='Audio Files', category="System", endpoint='static_audio_files'))
     
     # User MP3 files
     user_mp3_path = os.path.join(os.path.dirname(__file__), '../mp3')
-    admin.add_view(FileAdmin(user_mp3_path, '/mp3/', name='User MP3 Files', category="System", endpoint='user_mp3_files'))
+    admin.add_view(AuthFileAdmin(user_mp3_path, '/mp3/', name='User MP3 Files', category="System", endpoint='user_mp3_files'))
     
     # Add links
     admin.add_link(MenuLink(name='Back to App', url='/'))
