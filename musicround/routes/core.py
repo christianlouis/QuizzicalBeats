@@ -20,13 +20,64 @@ from sqlalchemy import func, or_
 
 core_bp = Blueprint('core', __name__)
 
-@core_bp.route('/healthz')
-def healthz():
-    """Public-safe health endpoint for uptime and deployment checks."""
+HEALTHZ_CACHE_SECONDS_DEFAULT = 60
+HEALTHZ_FAILURE_CACHE_SECONDS = 10
+
+
+def _healthz_detail_authorized():
+    """Return True for admins or callers presenting the automation token."""
+    from hmac import compare_digest
+
+    if current_user.is_authenticated and getattr(current_user, 'is_admin', False):
+        return True
+    provided = request.headers.get('X-Automation-Token', '').strip()
+    expected = current_app.config.get('AUTOMATION_TOKEN') or ''
+    return bool(provided and expected and compare_digest(provided, expected))
+
+
+def _cached_public_health_ok():
+    """Return the cached overall health flag, recomputing at most every ~60 s.
+
+    The full check writes a probe object to S3 when that backend is active, so
+    unauthenticated callers must not trigger it on every request.  Failures
+    are cached for a shorter period so probes recover quickly.
+    """
     from musicround.helpers.service_health import application_health_payload
 
-    payload = application_health_payload()
-    return jsonify(payload), 200 if payload["ok"] else 503
+    cache = current_app.extensions.setdefault('healthz_cache', {})
+    now = time.monotonic()
+    if cache and now < cache['expires_at']:
+        return cache['ok']
+
+    ok = bool(application_health_payload()['ok'])
+    ttl = int(current_app.config.get('HEALTHZ_CACHE_SECONDS', HEALTHZ_CACHE_SECONDS_DEFAULT))
+    if not ok:
+        ttl = min(ttl, HEALTHZ_FAILURE_CACHE_SECONDS)
+    cache.update(ok=ok, expires_at=now + max(ttl, 0))
+    return ok
+
+
+@core_bp.route('/healthz')
+def healthz():
+    """Health endpoint for uptime checks and Kubernetes probes.
+
+    Anonymous callers get only ``{"status": "ok", "ok": true}`` (200) or
+    ``{"status": "degraded", "ok": false}`` (503), computed from a cached
+    result.  Admins and callers with a valid ``X-Automation-Token`` header get
+    the full, freshly computed service report.
+    """
+    from musicround.helpers.service_health import application_health_payload
+
+    if _healthz_detail_authorized():
+        payload = application_health_payload()
+        response = jsonify(payload)
+        response.headers['Cache-Control'] = 'no-store'
+        return response, 200 if payload["ok"] else 503
+
+    ok = _cached_public_health_ok()
+    response = jsonify({"status": "ok" if ok else "degraded", "ok": ok})
+    response.headers['Cache-Control'] = 'no-store'
+    return response, 200 if ok else 503
 
 
 @core_bp.route('/')

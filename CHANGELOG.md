@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Spotify, Google, Authentik, and Dropbox OAuth access/refresh tokens are now
+  encrypted at rest with Fernet (optional `OAUTH_TOKEN_ENCRYPTION_KEY`, default
+  derived from `SECRET_KEY`). Existing plaintext tokens stay readable and are
+  encrypted by a startup migration; application backup ZIPs never contain
+  plaintext tokens.
+- `/healthz` now returns only `{"status": "ok"}` / 503 to anonymous callers and
+  caches the result (`HEALTHZ_CACHE_SECONDS`, default 60) so it no longer writes
+  to S3 on every request. Detailed checks require an admin session or the
+  `X-Automation-Token` header.
+
 ### Added
 - Custom audio is now stored with the round: generated intro/replay/outro and
   track-hint TTS, uploaded intro/replay/outro files and generated number

@@ -5,6 +5,8 @@ import pytest
 from musicround.helpers.import_queue import ImportQueue
 from musicround.models import db, ImportJobRecord, SeedSource, SeedSourceCandidate, User, Role, Song, Tag
 
+AUTOMATION_HEADERS = {"X-Automation-Token": "test-automation-token-for-testing"}
+
 
 def _create_user(app, username, email, password='TestPass123!', is_admin=False):
     """Create a user and return it."""
@@ -231,8 +233,8 @@ class TestSystemHealthRoute:
     """Tests for /users/system-health route."""
 
     def test_healthz_public_safe_payload(self, client):
-        """The uptime endpoint should not require login or expose secrets."""
-        response = client.get('/healthz')
+        """Detailed health should be available to automation callers without secrets."""
+        response = client.get('/healthz', headers=AUTOMATION_HEADERS)
 
         assert response.status_code == 200
         data = response.get_json()
@@ -334,7 +336,7 @@ class TestSystemHealthRoute:
             },
         )
 
-        response = client.get('/healthz')
+        response = client.get('/healthz', headers=AUTOMATION_HEADERS)
 
         assert response.status_code == 503
         data = response.get_json()
@@ -349,7 +351,7 @@ class TestSystemHealthRoute:
 
         monkeypatch.setattr(db.session, 'execute', fail_probe)
 
-        response = client.get('/healthz')
+        response = client.get('/healthz', headers=AUTOMATION_HEADERS)
 
         body = response.get_data(as_text=True)
         data = response.get_json()

@@ -175,6 +175,26 @@ def _validate_sqlite_database(db_path):
     return True, None
 
 
+def _encrypt_backup_oauth_tokens(db_copy_path):
+    """Encrypt any legacy plaintext OAuth tokens in a backup database copy.
+
+    The live database is not touched. Tokens stay restorable because they are
+    encrypted with the same key the application uses to read them.
+    """
+    from sqlalchemy import create_engine
+
+    from musicround.helpers.token_crypto import encrypt_legacy_oauth_tokens
+
+    engine = create_engine(f"sqlite:///{db_copy_path}")
+    try:
+        with engine.begin() as conn:
+            updated = encrypt_legacy_oauth_tokens(conn)
+        if updated:
+            logger.info("Encrypted legacy OAuth tokens for %d user(s) in backup copy", updated)
+    finally:
+        engine.dispose()
+
+
 def create_backup(backup_name=None, include_mp3s=True, include_config=True):
     """
     Create a full system backup including database, MP3s, and configuration.
@@ -221,7 +241,10 @@ def create_backup(backup_name=None, include_mp3s=True, include_config=True):
                 conn.backup(backup_conn)
                 conn.close()
                 backup_conn.close()
-                
+
+                # Never ship plaintext OAuth tokens in a backup archive.
+                _encrypt_backup_oauth_tokens(temp_db)
+
                 logger.info(f"Database backed up to {temp_db}")
             else:
                 logger.error(f"Database not found at {db_path}")
