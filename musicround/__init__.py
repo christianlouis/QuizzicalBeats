@@ -13,6 +13,14 @@ from dotenv import load_dotenv
 from werkzeug.middleware.proxy_fix import ProxyFix
 from importlib import import_module
 from musicround.config import Config
+
+
+def _proxy_fix_x_for():
+    try:
+        value = int(os.environ.get('PROXY_FIX_X_FOR', '1'))
+    except ValueError:
+        return 1
+    return value if 1 <= value <= 3 else 1
 from musicround.helpers.database_config import (
     bool_from_config,
     database_backend,
@@ -370,7 +378,9 @@ def create_app(config=None):
     app = Flask(__name__, instance_relative_config=True)
     
     # Configure ProxyFix for reverse proxy (e.g., Nginx)
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
+    # PROXY_FIX_X_FOR: number of trusted proxies that append to X-Forwarded-For.
+    # 1 = Traefik only (default); 2 = Cloudflare + Traefik once the origin only accepts Cloudflare.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_proxy_fix_x_for(), x_proto=1, x_host=1, x_port=1)
     
     # Create custom HTTPS middleware (will be applied below if USE_HTTPS is True)
     class ForceHTTPSMiddleware:
