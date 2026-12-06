@@ -6,6 +6,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import uuid
 import json
 
+from musicround.helpers.token_crypto import EncryptedToken
+
 # User-Role association table for many-to-many relationship
 user_roles = db.Table('user_roles',
     db.Column('user_id', db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), primary_key=True),
@@ -76,24 +78,24 @@ class User(db.Model, UserMixin):
     
     # OAuth provider info - Spotify
     spotify_id = db.Column(db.String(100), index=True, unique=True, nullable=True) # Spotify user ID
-    spotify_token = db.Column(db.Text)         # Store Spotify access token 
-    spotify_refresh_token = db.Column(db.Text)  # Store Spotify refresh token
+    spotify_token = db.Column(EncryptedToken)         # Store Spotify access token 
+    spotify_refresh_token = db.Column(EncryptedToken)  # Store Spotify refresh token
     spotify_token_expiry = db.Column(db.DateTime)
     
     # OAuth provider info - Google
     google_id = db.Column(db.String(100), unique=True, nullable=True)      # Google user ID
-    google_token = db.Column(db.Text)          # Store Google access token
-    google_refresh_token = db.Column(db.Text)   # Store Google refresh token
+    google_token = db.Column(EncryptedToken)          # Store Google access token
+    google_refresh_token = db.Column(EncryptedToken)   # Store Google refresh token
     
     # OAuth provider info - Authentik
     authentik_id = db.Column(db.String(100), unique=True, nullable=True)    # Authentik user ID
-    authentik_token = db.Column(db.Text)        # Store Authentik access token
-    authentik_refresh_token = db.Column(db.Text) # Store Authentik refresh token
+    authentik_token = db.Column(EncryptedToken)        # Store Authentik access token
+    authentik_refresh_token = db.Column(EncryptedToken) # Store Authentik refresh token
     
     # OAuth provider info - Dropbox
     dropbox_id = db.Column(db.String(100), unique=True, nullable=True)      # Dropbox user ID
-    dropbox_token = db.Column(db.Text)          # Store Dropbox access token
-    dropbox_refresh_token = db.Column(db.Text)  # Store Dropbox refresh token
+    dropbox_token = db.Column(EncryptedToken)          # Store Dropbox access token
+    dropbox_refresh_token = db.Column(EncryptedToken)  # Store Dropbox refresh token
     dropbox_token_expiry = db.Column(db.DateTime) # Dropbox token expiration
     dropbox_export_path = db.Column(db.String(255), default='/QuizzicalBeats')  # User's preferred Dropbox export folder
     

@@ -49,6 +49,15 @@ The application encrypts access tokens on the server. Set `DEEZER_TOKEN_ENCRYPTI
 to a Fernet key to use a dedicated encryption key. The default derives a key from
 `SECRET_KEY`. Changing the effective key requires users to reconnect.
 
+Spotify, Google, Authentik, and Dropbox access and refresh tokens on the `User`
+model are also encrypted at rest (`musicround/helpers/token_crypto.py`,
+`EncryptedToken` column type). Set `OAUTH_TOKEN_ENCRYPTION_KEY` to a Fernet key
+to use a dedicated key; otherwise a key derived from `SECRET_KEY` is used, and it
+stays available for decryption after a dedicated key is added. Legacy plaintext
+values remain readable and are encrypted by the `encrypt_oauth_tokens` startup
+migration. A token that cannot be decrypted (for example after `SECRET_KEY`
+rotation) reads as disconnected and the user must reconnect that service.
+
 The profile page provides Connect, reconnect, and disconnect controls. The
 link form is `POST /deezer-link` (endpoint `deezer.link_deezer`) and accepts an
 optional `round_id` form field. Disconnect is `POST /deezer-disconnect`.

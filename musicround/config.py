@@ -60,6 +60,10 @@ class Config:
     DEEZER_APP_SECRET = os.getenv("DEEZER_APP_SECRET", "")
     DEEZER_REDIRECT_URI = os.getenv("DEEZER_REDIRECT_URI")
     DEEZER_TOKEN_ENCRYPTION_KEY = os.getenv("DEEZER_TOKEN_ENCRYPTION_KEY", "")
+
+    # Optional Fernet key for encrypting stored OAuth tokens (Spotify, Google,
+    # Authentik, Dropbox). Falls back to a key derived from SECRET_KEY.
+    OAUTH_TOKEN_ENCRYPTION_KEY = os.getenv("OAUTH_TOKEN_ENCRYPTION_KEY", "")
     
     # Google OAuth credentials
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -138,6 +142,8 @@ class Config:
     
     # Automation settings
     AUTOMATION_TOKEN = os.getenv("AUTOMATION_TOKEN")
+    # Seconds the anonymous /healthz result is cached per process.
+    HEALTHZ_CACHE_SECONDS = int(os.getenv("HEALTHZ_CACHE_SECONDS", "60"))
     if not AUTOMATION_TOKEN:
         raise ValueError("AUTOMATION_TOKEN environment variable must be set. Generate a secure token with: python -c 'import secrets; print(secrets.token_urlsafe(32))'")
 
