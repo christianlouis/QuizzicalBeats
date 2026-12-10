@@ -139,7 +139,7 @@ def test_provider_error_is_recorded_and_retried_later(app, provider):
     assert round_playlists.public_playlist_status(rnd)['last_error'] == 'Spotify said no.'
 
     provider.sync_tracks.side_effect = None
-    assert round_playlists.auto_sync_round(rnd) == 'current'
+    assert round_playlists.auto_sync_round(rnd) == 'backoff'
     later = datetime.utcnow() + timedelta(hours=2)
     assert round_playlists.auto_sync_round(rnd, later) == 'synced'
     assert round_playlists.owner_playlist(rnd).last_error is None
@@ -256,6 +256,19 @@ def test_sweep_logs_a_heartbeat(app, caplog):
     with app.app_context(), caplog.at_level(logging.INFO, logger=round_playlists.logger.name):
         assert round_playlists.sweep(limit=5) == 0
     assert 'Round playlist sweep: synced=0, failed=0' in caplog.text
+
+
+def test_sweep_reports_rounds_waiting_to_retry(app, provider, caplog):
+    import logging
+    owner = make_user('waits')
+    rnd = make_round(owner)
+    provider.sync_tracks.side_effect = api.PlaylistProviderError('Gone.', request='PUT playlists/x/items')
+    assert round_playlists.auto_sync_round(rnd) == 'failed'
+    provider.sync_tracks.side_effect = None
+    with caplog.at_level(logging.INFO, logger=round_playlists.logger.name):
+        round_playlists.sweep(limit=5)
+    assert 'backoff=1' in caplog.text
+    assert f'{rnd.id}: Gone. (PUT playlists/x/items)' in caplog.text
 
 
 def test_sweeper_disabled_in_tests(app):

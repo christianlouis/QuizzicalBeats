@@ -211,6 +211,12 @@ def describe_omissions(notice, songs):
     return dict(notice, missing=descriptions)
 
 
+def _error_text(exc):
+    request = getattr(exc, 'request', None)
+    text = f'{exc} ({request})' if request else str(exc)
+    return text[:300]
+
+
 def export_round_playlist(round_obj, user_id, provider, account_id, token, *,
                           allow_partial=False, checked_library=False):
     """Export a complete round, or the available tracks if the quizmaster chooses that."""
@@ -252,7 +258,7 @@ def export_round_playlist(round_obj, user_id, provider, account_id, token, *,
         _checkpoint(row_id, operation, operation_id=None,
                     status='unknown' if unknown else 'idle',
                     playlist_id=None if exc.playlist_missing else remote_id,
-                    last_error=str(exc)[:300], last_attempt_at=datetime.utcnow())
+                    last_error=_error_text(exc), last_attempt_at=datetime.utcnow())
         raise
     _checkpoint(row_id, operation, status='ready', operation_id=None,
                 is_public=public, synced_songs=songs_snapshot, synced_title=title,
@@ -286,8 +292,8 @@ _deferred = {}
 def auto_sync_round(round_obj, now=None, *, row=_UNSET, latest_quiz=_UNSET):
     """Create or update the owner's Spotify playlist when it is out of date.
 
-    Returns a short outcome: 'skipped', 'current', 'no_token', 'synced', 'failed' or
-    'unmatched'. Provider problems are stored on the row and never raised.
+    Returns a short outcome: 'skipped', 'current', 'backoff', 'no_token', 'synced', 'failed'
+    or 'unmatched'. Provider problems are stored on the row and never raised.
     """
     from musicround.helpers.spotify_helper import get_user_spotify_token
 
@@ -301,6 +307,8 @@ def auto_sync_round(round_obj, now=None, *, row=_UNSET, latest_quiz=_UNSET):
     if row is _UNSET:
         row = owner_playlist(round_obj)
     if not _needs_sync(round_obj, row, now, latest_quiz):
+        if row is not None and row.last_error and row.last_attempt_at and row.last_attempt_at > now - _RETRY_AFTER:
+            return 'backoff'
         return 'current'
     token = get_user_spotify_token(owner)
     if not token:
@@ -347,6 +355,7 @@ def sweep(limit=5, now=None):
             .group_by(PlannedQuizRound.round_id).all()
         )
     outcomes = collections.Counter()
+    waiting = []
     for round_obj in candidates:
         if actions >= limit:
             break
@@ -355,14 +364,18 @@ def sweep(limit=5, now=None):
         outcome = auto_sync_round(round_obj, now, row=rows.get(round_obj.id),
                                   latest_quiz=quiz_dates.get(round_obj.id))
         outcomes[outcome] += 1
+        if outcome == 'backoff':
+            waiting.append(f'{round_obj.id}: {rows[round_obj.id].last_error}')
         if outcome == 'no_token':
             owners_without_token.add(round_obj.user_id)
-        elif outcome not in ('current', 'skipped'):
+        elif outcome not in ('current', 'skipped', 'backoff'):
             actions += 1
     # One heartbeat line per run, so a quiet log means "nothing to do", not "not running".
     logger.info('Round playlist sweep: %s', ', '.join(
-        f'{name}={outcomes[name]}' for name in ('synced', 'failed', 'unmatched', 'no_token', 'current', 'skipped')
+        f'{name}={outcomes[name]}' for name in ('synced', 'failed', 'unmatched', 'backoff', 'no_token', 'current', 'skipped')
     ))
+    if waiting:
+        logger.info('Round playlists waiting to retry: %s', '; '.join(waiting)[:1000])
     return actions
 
 
