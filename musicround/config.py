@@ -53,7 +53,14 @@ class Config:
     SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID")
     SPOTIFY_CLIENT_SECRET = os.getenv("SPOTIFY_CLIENT_SECRET")
     SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI")
-    SPOTIFY_SCOPE = "playlist-read-private playlist-read-collaborative user-library-read user-top-read user-read-private user-read-email user-read-recently-played user-follow-read playlist-modify-public playlist-modify-private"
+    # Spotify Developer Terms (effective 2027-01-07): QB runs in the Personal
+    # tier for its owner only. Request just what QB uses: reading playlists for
+    # import and the e-mail address for login matching. Never add write,
+    # listening-history or library scopes without a concrete feature.
+    SPOTIFY_SCOPE = os.getenv(
+        "SPOTIFY_SCOPE",
+        "playlist-read-private playlist-read-collaborative user-read-email",
+    )
     
     # Deezer API credentials
     DEEZER_APP_ID = os.getenv("DEEZER_APP_ID", "")

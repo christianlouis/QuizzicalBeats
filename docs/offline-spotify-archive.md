@@ -1,5 +1,13 @@
 # Offline Spotify Archive
 
+> **Disabled in production since 2026-12-10.** The archive is a database of
+> Spotify metadata from a third-party scrape. Spotify's Developer Terms
+> (effective 2027-01-07, section IV.3.1) forbid creating or keeping databases
+> of Spotify Content, so the catalog service, its download/backfill jobs and the
+> `SPOTIFY_ARCHIVE_CATALOG_URL` setting were removed from the cluster. Without
+> that URL every archive helper reports "not configured" and the backfill falls
+> back to Deezer. Do not re-enable it.
+
 QuizzicalBeats can enrich existing songs from the July 2025 Spotify metadata
 snapshot without calling the live Spotify API. The archive is an internal-only,
 read-only service; it does not serve music, previews, or user-facing search

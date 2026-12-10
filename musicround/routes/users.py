@@ -802,7 +802,7 @@ def profile():
         # If token_source indicates it's client_credentials or if user fetch failed, it might be client_credentials
         if not spotify_user_info and token_source in ['client_credentials', 'client_credentials_manual']:
             try:
-                resp_cc = oauth.spotify.get('https://api.spotify.com/v1/browse/new-releases', params={'limit':1}, token={'access_token': session_bearer, 'token_type': 'Bearer'})
+                resp_cc = oauth.spotify.get('https://api.spotify.com/v1/search', params={'q': 'a', 'type': 'track', 'limit': 1}, token={'access_token': session_bearer, 'token_type': 'Bearer'})
                 if resp_cc.ok:
                     current_app.logger.info("Manual/Session token confirmed as working client credentials.")
                     if token_source == 'client_credentials_manual':
@@ -1194,10 +1194,10 @@ def update_bearer_token():
         except Exception as user_error:
             current_app.logger.warning(f"Validating as user token failed: {str(user_error)}. Checking if client credentials token...")
             try:
-                resp_browse = oauth.spotify.get('https://api.spotify.com/v1/browse/new-releases', params={'limit':1}, token={'access_token': bearer_token, 'token_type': 'Bearer'})
+                resp_browse = oauth.spotify.get('https://api.spotify.com/v1/search', params={'q': 'a', 'type': 'track', 'limit': 1}, token={'access_token': bearer_token, 'token_type': 'Bearer'})
                 browse_results = resp_browse.json() if resp_browse.ok else None
 
-                if browse_results and 'albums' in browse_results:
+                if browse_results and 'tracks' in browse_results:
                     # This looks like a client credentials token
                     _store_manual_spotify_session_token(bearer_token, 'client_credentials_manual')
                     current_app.logger.info("Token identified as client credentials token (manual)")
