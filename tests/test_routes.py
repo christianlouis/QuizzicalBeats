@@ -512,7 +512,7 @@ class TestAuthenticatedRoutes:
             ok = True
 
             def json(self):
-                return {'albums': {'items': []}}
+                return {'tracks': {'items': []}}
 
         fake_spotify = MagicMock()
         fake_spotify.get.side_effect = [FakeUserResponse(), FakeBrowseResponse()]
