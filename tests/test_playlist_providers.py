@@ -13,6 +13,13 @@ PLAYLIST = 'P' * 22
 ISRC = 'USSM19902970'
 
 
+@pytest.fixture(autouse=True)
+def no_retry_sleep(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(api.time, 'sleep', sleeps.append)
+    return sleeps
+
+
 class Response:
     def __init__(self, payload, status=200):
         self.payload = payload
@@ -158,3 +165,32 @@ def test_failed_create_may_have_succeeded_and_missing_playlist_is_identified(mon
     with pytest.raises(api.PlaylistProviderError) as raised:
         api.sync_tracks('deezer', 'token', '7', ['42'], account_id='4')
     assert raised.value.playlist_missing
+
+
+def test_spotify_retries_not_found_right_after_creation(monkeypatch, no_retry_sleep):
+    calls = wire(monkeypatch,
+                 Response({'error': {'status': 404}}, 404),
+                 Response({'owner': {'id': 'self'}, 'public': False}),
+                 Response({'error': {'status': 404}}, 404),
+                 Response({'snapshot_id': 's'}))
+    api.sync_tracks('spotify', 'token', PLAYLIST, [SPOTIFY_ID], account_id='self')
+    assert [(m, p) for m, p, _ in calls] == [
+        ('GET', f'/v1/playlists/{PLAYLIST}'), ('GET', f'/v1/playlists/{PLAYLIST}'),
+        ('PUT', f'/v1/playlists/{PLAYLIST}/items'), ('PUT', f'/v1/playlists/{PLAYLIST}/items'),
+    ]
+    assert no_retry_sleep == [1, 1]
+
+
+def test_spotify_persistent_not_found_still_reports_removed_playlist(monkeypatch, no_retry_sleep):
+    wire(monkeypatch, *[Response({'error': {'status': 404}}, 404)] * 3)
+    with pytest.raises(api.PlaylistProviderError) as error:
+        api.sync_tracks('spotify', 'token', PLAYLIST, [SPOTIFY_ID], account_id='self')
+    assert error.value.playlist_missing
+    assert no_retry_sleep == [1, 3]
+
+
+def test_not_found_on_catalog_lookup_is_not_retried(monkeypatch, no_retry_sleep):
+    wire(monkeypatch, Response({'error': {'status': 404}}, 404),
+         Response({'tracks': {'items': []}}))
+    assert api.resolve_track('spotify', 'token', song(spotify_id=SPOTIFY_ID)) is None
+    assert no_retry_sleep == []
