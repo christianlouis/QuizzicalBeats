@@ -251,6 +251,13 @@ def test_spotify_create_sends_neutral_description(monkeypatch):
     assert calls[0][2]['json'] == {'name': 'Mix', 'public': False, 'description': 'Handpicked'}
 
 
+def test_sweep_logs_a_heartbeat(app, caplog):
+    import logging
+    with app.app_context(), caplog.at_level(logging.INFO, logger=round_playlists.logger.name):
+        assert round_playlists.sweep(limit=5) == 0
+    assert 'Round playlist sweep: synced=0, failed=0' in caplog.text
+
+
 def test_sweeper_disabled_in_tests(app):
     assert round_playlists.start_sweeper(app) is None
 

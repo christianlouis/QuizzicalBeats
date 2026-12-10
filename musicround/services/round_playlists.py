@@ -5,6 +5,7 @@ answers are not searchable before the quiz, and turns public once the round is d
 (``public_due_at``). Kits ship that public playlist link instead of the generated MP3.
 """
 
+import collections
 import logging
 import re
 from datetime import datetime, timedelta
@@ -345,6 +346,7 @@ def sweep(limit=5, now=None):
             .filter(PlannedQuizRound.round_id.in_(chunk))
             .group_by(PlannedQuizRound.round_id).all()
         )
+    outcomes = collections.Counter()
     for round_obj in candidates:
         if actions >= limit:
             break
@@ -352,10 +354,15 @@ def sweep(limit=5, now=None):
             continue
         outcome = auto_sync_round(round_obj, now, row=rows.get(round_obj.id),
                                   latest_quiz=quiz_dates.get(round_obj.id))
+        outcomes[outcome] += 1
         if outcome == 'no_token':
             owners_without_token.add(round_obj.user_id)
         elif outcome not in ('current', 'skipped'):
             actions += 1
+    # One heartbeat line per run, so a quiet log means "nothing to do", not "not running".
+    logger.info('Round playlist sweep: %s', ', '.join(
+        f'{name}={outcomes[name]}' for name in ('synced', 'failed', 'unmatched', 'no_token', 'current', 'skipped')
+    ))
     return actions
 
 
@@ -384,9 +391,7 @@ def start_sweeper(app):
         while True:
             try:
                 with app.app_context():
-                    synced = sweep(limit=batch)
-                    if synced:
-                        logger.info('Round playlist sweep handled %s round(s)', synced)
+                    sweep(limit=batch)
             except Exception:  # keep the thread alive; the next run retries
                 logger.exception('Round playlist sweep failed')
                 try:

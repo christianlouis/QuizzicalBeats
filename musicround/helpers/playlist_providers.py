@@ -5,6 +5,7 @@ is switched to public once the round has been played (see services.round_playlis
 """
 
 import re
+import time
 import unicodedata
 
 import requests
@@ -28,8 +29,28 @@ _BASE = {'spotify': 'https://api.spotify.com/v1', 'deezer': 'https://api.deezer.
 _BAD_RESPONSE = 'The streaming service returned an unexpected response. Please try again.'
 
 
+# Spotify answers 404 for a playlist for a moment after creating it (eventual consistency),
+# so playlist calls retry a 404 a few times before treating the playlist as gone.
+_NOT_FOUND_RETRY_DELAYS = (1, 3)
+
+
 def _request(provider, method, path, token, *, params=None, body=None, creating=False,
-             empty_ok=False):
+             empty_ok=False, retry_not_found=False):
+    delays = _NOT_FOUND_RETRY_DELAYS if retry_not_found and provider == 'spotify' else ()
+    for delay in delays:
+        try:
+            return _request_once(provider, method, path, token, params=params, body=body,
+                                 creating=creating, empty_ok=empty_ok)
+        except PlaylistProviderError as exc:
+            if exc.provider_status != 404:
+                raise
+            time.sleep(delay)
+    return _request_once(provider, method, path, token, params=params, body=body,
+                         creating=creating, empty_ok=empty_ok)
+
+
+def _request_once(provider, method, path, token, *, params=None, body=None, creating=False,
+                  empty_ok=False):
     if provider not in _BASE:
         raise PlaylistProviderError('Unknown streaming service.')
     if not token:
@@ -193,7 +214,7 @@ def _check_destination(provider, token, playlist_id, account_id, *, public=False
 
     def details():
         try:
-            item = _request(provider, 'GET', path, token, params=params)
+            item = _request(provider, 'GET', path, token, params=params, retry_not_found=True)
         except PlaylistProviderError as exc:
             if exc.provider_status == 404:
                 raise PlaylistProviderError('This playlist was removed. Click Create to make a new one.',
@@ -212,7 +233,8 @@ def _check_destination(provider, token, playlist_id, account_id, *, public=False
         if name:
             changes['name'] = str(name).strip()[:100]
         if changes:
-            _request(provider, 'PUT', path, token, body=changes, empty_ok=True)
+            _request(provider, 'PUT', path, token, body=changes, empty_ok=True,
+                     retry_not_found=True)
         return
     if visibility is True:
         # Some Deezer responses only honor a separate privacy update after creation.
@@ -285,6 +307,7 @@ def sync_tracks(provider, token, playlist_id, track_ids, *, account_id, public=F
     path = f'playlists/{playlist_id}/items'
     for start in range(0, len(desired), 100):
         uris = [f'spotify:track:{item}' for item in desired[start:start + 100]]
-        result = _request(provider, 'PUT' if start == 0 else 'POST', path, token, body={'uris': uris})
+        result = _request(provider, 'PUT' if start == 0 else 'POST', path, token, body={'uris': uris},
+                          retry_not_found=True)
         if not isinstance(result, dict) or not result.get('snapshot_id'):
             raise PlaylistProviderError('Spotify did not confirm the track update. Try updating this playlist again.')
