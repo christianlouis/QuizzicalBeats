@@ -469,25 +469,6 @@ def round_review_payload(round_id: int, user_id: int | None = None, months: int 
 
 
 @mcp.tool()
-def update_round_review_status(
-    round_id: int,
-    review_status: str,
-    notes: str | None = None,
-    reviewer_user_id: int | None = None,
-    include_review_payload: bool = False,
-) -> dict[str, Any]:
-    """Approve, block, reject, or reset a generated round before delivery."""
-    return _with_app_context(
-        automation.update_round_review_status,
-        round_id=round_id,
-        review_status=review_status,
-        notes=notes,
-        reviewer_user_id=reviewer_user_id,
-        include_review_payload=include_review_payload,
-    )
-
-
-@mcp.tool()
 def set_round_owner(
     round_id: int,
     user_id: int | None,

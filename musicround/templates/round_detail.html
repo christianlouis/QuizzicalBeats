@@ -55,21 +55,9 @@
                 </p>
                 <p class="text-gray-700 mt-1"><span class="font-semibold text-teal-700">Criteria:</span> {{ round.round_criteria_used }}</p>
                 <p class="text-gray-700 mt-1"><span class="font-semibold text-teal-700">Created:</span> {{ round.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</p>
-                <p class="text-gray-700 mt-1">
-                    <span class="font-semibold text-teal-700">Review:</span>
-                    <span class="px-2 py-1 text-xs font-semibold rounded-full
-                        {% if round.review_status == 'approved' %}bg-green-100 text-green-800
-                        {% elif round.review_status == 'reviewed' %}bg-blue-100 text-blue-800
-                        {% elif round.review_status == 'blocked' %}bg-red-100 text-red-800
-                        {% elif round.review_status == 'rejected' %}bg-red-100 text-red-800
-                        {% elif round.review_status == 'sent' %}bg-purple-100 text-purple-800
-                        {% else %}bg-gray-100 text-gray-800{% endif %}">
-                        {{ round.review_status|capitalize }}
-                    </span>
-                    {% if round.approved_at %}
-                    <span class="ml-2 text-sm text-gray-500">{{ round.approved_at.strftime('%Y-%m-%d %H:%M') }}</span>
-                    {% endif %}
-                </p>
+                {% if round.review_status == 'blocked' and round.review_notes %}
+                <p class="text-orange-800 mt-1"><span class="font-semibold">Quality check:</span> {{ round.review_notes }}</p>
+                {% endif %}
             </div>
             
             <div class="self-end mt-4 md:mt-0">
@@ -293,28 +281,10 @@
         </div>
 
         <div class="bg-white shadow-md rounded-lg p-6">
-            <h2 class="text-2xl font-bold text-navy-800 font-montserrat mb-4">Review State</h2>
-            <form method="POST" action="{{ url_for('rounds.update_round_review', round_id=round.id) }}" class="space-y-4">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1" for="review_status">Status</label>
-                    <select id="review_status" name="review_status" class="px-3 py-2 border border-gray-300 rounded-md">
-                        {% for status in ['draft', 'reviewed', 'approved', 'blocked', 'rejected'] %}
-                        <option value="{{ status }}" {% if round.review_status == status %}selected{% endif %}>{{ status|capitalize }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-1" for="review_notes">Notes</label>
-                    <textarea id="review_notes" name="review_notes" rows="4" class="px-3 py-2 border border-gray-300 rounded-md">{{ round.review_notes or '' }}</textarea>
-                </div>
-                <button type="submit" class="w-full bg-navy-700 hover:bg-navy-800 text-white py-2 px-4 rounded transition-colors font-semibold">
-                    <i class="fas fa-check mr-2"></i> Save Review
-                </button>
-            </form>
+            <h2 class="text-2xl font-bold text-navy-800 font-montserrat mb-4">Email History</h2>
+            {% if not scheduled_exports %}<p class="text-sm text-gray-600">No emails sent for this round yet.</p>{% endif %}
             {% if scheduled_exports %}
-            <div class="mt-6">
-                <h3 class="font-semibold text-navy-800 mb-2">Email History</h3>
+            <div class="mt-2">
                 <div class="space-y-2">
                     {% for export in scheduled_exports %}
                     <div class="text-xs border border-gray-200 rounded p-2">
@@ -406,7 +376,41 @@
     {% if playlist_controls %}
     <section id="streaming-playlists" aria-labelledby="playlists-heading" class="bg-white shadow-md rounded-lg p-6 mb-6">
         <h2 id="playlists-heading" class="text-2xl font-bold text-navy-800 font-montserrat">Playlists</h2>
-        <p class="mt-1 text-sm text-gray-600">Export the songs in this round in their saved order.</p>
+        {% set pp = public_playlist %}
+        <div class="border border-teal-200 bg-teal-50 rounded-md p-4 mt-4">
+            <h3 class="text-lg font-semibold text-navy-800">Public Spotify playlist</h3>
+            <p class="text-sm text-gray-700 mt-1">
+                Every round gets a Spotify playlist in the owner's account. Kits link this playlist instead of the MP3.
+                It stays private until {{ pp.public_due_at.strftime('%Y-%m-%d') }} so nobody can look up the answers before the quiz.
+            </p>
+            <p class="text-sm mt-2">
+                <span class="font-semibold">Title:</span> {{ pp.title }} &middot;
+                <span class="font-semibold">Status:</span>
+                {% if not pp.url %}not created yet{% elif pp.is_public %}public{% else %}private{% endif %}
+                {% if pp.url and not pp.in_sync %}&middot; update pending{% endif %}
+            </p>
+            {% if pp.last_error %}<p class="text-sm text-orange-800 mt-1">Last attempt: {{ pp.last_error }}</p>{% endif %}
+            {% if not pp.owner_linked %}<p class="text-sm text-orange-800 mt-1">The round owner has no Spotify account linked, so no playlist can be created.</p>{% endif %}
+            {% if pp.url %}<a href="{{ pp.url }}" target="_blank" rel="noopener noreferrer" class="inline-block mt-2 text-teal-700 underline">Open public playlist</a>{% endif %}
+            {% if can_manage_public_playlist %}
+            <form method="post" action="{{ url_for('rounds.update_public_playlist', round_id=round.id) }}" class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1" for="playlist_title">Neutral title</label>
+                    <input id="playlist_title" name="playlist_title" maxlength="100" value="{{ round.playlist_title or '' }}" placeholder="{{ pp.title }}" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1" for="playlist_public_after">Public from</label>
+                    <input id="playlist_public_after" name="playlist_public_after" type="date" value="{{ round.playlist_public_after.strftime('%Y-%m-%d') if round.playlist_public_after else '' }}" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                </div>
+                <div class="flex gap-2">
+                    <button type="submit" name="action" value="save" class="bg-teal-700 hover:bg-teal-800 text-white py-2 px-4 rounded-md">Save &amp; sync</button>
+                    {% if not pp.is_public %}<button type="submit" name="action" value="publish_now" class="bg-navy-700 hover:bg-navy-800 text-white py-2 px-4 rounded-md">Make public now</button>{% endif %}
+                </div>
+            </form>
+            {% endif %}
+        </div>
+        <p class="mt-4 text-sm text-gray-600">Private copies in your own accounts, in the saved order:</p>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
             {% for item in playlist_controls %}
             {% set notice = playlist_notice if playlist_notice and playlist_notice.provider == item.provider else none %}

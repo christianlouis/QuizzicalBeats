@@ -48,7 +48,7 @@ def provider(monkeypatch):
     """Stub the streaming service, retaining real authentication, persistence and routes."""
     gateway = Mock()
     gateway.resolve_track.side_effect = lambda service, token, song: str(getattr(song, f'{service}_id'))
-    gateway.create_playlist.side_effect = lambda service, token, name: 'P' * 22 if service == 'spotify' else '70'
+    gateway.create_playlist.side_effect = lambda service, token, name, description=None: 'P' * 22 if service == 'spotify' else '70'
     for method in ('resolve_track', 'create_playlist', 'sync_tracks'):
         monkeypatch.setattr(api, method, getattr(gateway, method))
     return gateway
@@ -73,15 +73,16 @@ def test_round_detail_and_sync_use_saved_order_and_same_personal_playlist(round_
     assert b'Open Spotify playlist' in response.data
     ordered = ['3' * 22, '2' * 22, '1' * 22]
     provider.sync_tracks.assert_called_with('spotify', 'token-owner', 'P' * 22, ordered,
-                                             account_id='spotify-owner')
+                                             account_id='spotify-owner', public=False, name='Night')
 
     rnd.songs = ','.join(str(song.id) for song in rnd.song_list[::2])
     db.session.commit()
     response = client.post(endpoint(rnd), follow_redirects=True)
     assert b'Updated your Spotify playlist with 2 of 2 songs.' in response.data
     provider.sync_tracks.assert_called_with('spotify', 'token-owner', 'P' * 22, [ordered[0], ordered[2]],
-                                             account_id='spotify-owner')
-    provider.create_playlist.assert_called_once_with('spotify', 'token-owner', 'Quiz Night')
+                                             account_id='spotify-owner', public=False, name='Night')
+    provider.create_playlist.assert_called_once_with(
+        'spotify', 'token-owner', 'Night', 'Handpicked by KaufDeinQuiz. kaufdeinquiz.com')
 
 
 def test_deezer_fallback_download_preserves_order_duplicates_and_utf8(round_data, client, app):

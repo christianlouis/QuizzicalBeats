@@ -64,15 +64,6 @@ def _create_round(app, songs_ids, name='Test Round', owner=None):
         return round_.id
 
 
-def _approve_round(app, round_id):
-    """Mark a round as approved so delivery-specific route tests reach delivery gates."""
-    with app.app_context():
-        round_ = db.session.get(Round, round_id)
-        round_.review_status = 'approved'
-        round_.approved_at = datetime.utcnow()
-        db.session.commit()
-
-
 def _passing_round_quality():
     return {
         'ok': True,
@@ -317,7 +308,7 @@ class TestRoundsListRoute:
         assert b'Festival repair night' in response.data
         assert b'Unassigned Thursday' in response.data
         assert b'Deliverables' in response.data
-        assert b'Approved round' in response.data
+        assert b'Scheduled email' in response.data
         assert b'Due soon' in response.data
         assert b'Hidden other quizmaster' not in response.data
 
@@ -539,7 +530,6 @@ class TestRoundDetailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Scheduled Bundle Song')
         round_id = _create_round(app, [song_id], name='Scheduled Bundle Round')
-        _approve_round(app, round_id)
 
         scheduled = {
             'scheduled': True,
@@ -823,8 +813,8 @@ class TestRoundDetailRoute:
         with app.app_context():
             assert db.session.get(Round, round_id).name == 'Editor Updated Round'
 
-    def test_shared_commenter_can_review_but_not_edit_or_produce(self, app, client):
-        """Comment shares can leave review feedback without production rights."""
+    def test_shared_commenter_can_comment_but_not_edit_or_produce(self, app, client):
+        """Comment shares can leave feedback without production rights."""
         _login(app, client, username='comment_owner', email='comment_owner@example.com')
         _login(app, client, username='comment_user', email='comment_user@example.com')
         song_id = _create_song(app, title='Comment Role Song')
@@ -841,10 +831,7 @@ class TestRoundDetailRoute:
             db.session.commit()
 
         detail = client.get(f'/rounds/{round_id}')
-        review = client.post(
-            f'/rounds/{round_id}/review',
-            data={'review_status': 'blocked', 'review_notes': 'Preview missing.'},
-        )
+        playlist = client.post(f'/rounds/{round_id}/public-playlist', data={'action': 'publish_now'})
         comment = client.post(
             f'/rounds/{round_id}/comments',
             data={'comment': 'Replace the second preview.'},
@@ -858,7 +845,7 @@ class TestRoundDetailRoute:
         schedule = client.post(f'/rounds/{round_id}/schedule-email')
 
         assert detail.status_code == 200
-        assert review.status_code == 302
+        assert playlist.status_code == 403
         assert comment.status_code == 200
         assert b'Replace the second preview.' in comment.data
         assert edit.status_code == 403
@@ -867,8 +854,7 @@ class TestRoundDetailRoute:
         with app.app_context():
             round_ = db.session.get(Round, round_id)
             assert round_.name == 'Comment Shared Round'
-            assert round_.review_status == 'blocked'
-            assert round_.review_notes == 'Preview missing.'
+            assert round_.playlist_public_after is None
             assert RoundAccessEvent.query.filter_by(
                 round_id=round_id,
                 action='comment_added',
@@ -1319,54 +1305,6 @@ class TestRoundDetailRoute:
 
         assert forbidden_response.status_code == 404
 
-    def test_update_round_review_marks_approval(self, app, client):
-        """Review route should persist approved state and notes."""
-        _login(app, client)
-        song_id = _create_song(app, title='Approved Song')
-        round_id = _create_round(app, [song_id], name='Approval Round', owner='roundsuser')
-
-        response = client.post(
-            f'/rounds/{round_id}/review',
-            data={'review_status': 'approved', 'review_notes': 'Ready for Thursday'},
-        )
-
-        assert response.status_code == 302
-        with app.app_context():
-            round_ = db.session.get(Round, round_id)
-            assert round_.review_status == 'approved'
-            assert round_.review_notes == 'Ready for Thursday'
-            assert round_.approved_at is not None
-            assert round_.approved_by_id is not None
-
-        response = client.post(
-            f'/rounds/{round_id}/review',
-            data={'review_status': 'reviewed', 'review_notes': 'Needs another pass'},
-        )
-
-        assert response.status_code == 302
-        with app.app_context():
-            round_ = db.session.get(Round, round_id)
-            assert round_.review_status == 'reviewed'
-            assert round_.review_notes == 'Needs another pass'
-            assert round_.approved_at is None
-            assert round_.approved_by_id is None
-
-    def test_update_round_review_rejects_manual_sent(self, app, client):
-        """Sent is system-managed and cannot be selected manually."""
-        _login(app, client)
-        song_id = _create_song(app, title='Manual Sent Route Song')
-        round_id = _create_round(app, [song_id], name='Manual Sent Route Round', owner='roundsuser')
-
-        response = client.post(
-            f'/rounds/{round_id}/review',
-            data={'review_status': 'sent', 'review_notes': 'Nope'},
-        )
-
-        assert response.status_code == 400
-        with app.app_context():
-            round_ = db.session.get(Round, round_id)
-            assert round_.review_status == 'draft'
-
     def test_round_quality_endpoint_returns_repair_report(self, app, client):
         """Quality endpoint should expose automation repair feedback."""
         _login(app, client)
@@ -1742,7 +1680,6 @@ class TestLegacyEmptyRoundRoutes:
         """Test MP3 generation does not crash for empty legacy rounds."""
         _login(app, client)
         round_id = _create_round(app, [])
-        _approve_round(app, round_id)
 
         response = client.post(
             f'/rounds/round/{round_id}/mp3',
@@ -2214,7 +2151,6 @@ class TestRoundEmailRoute:
         """Test failed MP3 generation blocks email instead of crashing later."""
         _login(app, client)
         round_id = _create_round(app, [])
-        _approve_round(app, round_id)
 
         def failed_mp3(_round_id):
             return jsonify({'success': False, 'error': 'Audio boom'}), 400
@@ -2236,7 +2172,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Mailable Song')
         round_id = _create_round(app, [song_id], name='Mailable Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True
@@ -2283,7 +2218,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='PDF Error Song')
         round_id = _create_round(app, [song_id], name='PDF Error Round')
-        _approve_round(app, round_id)
 
         with patch(
             'musicround.routes.rounds.generate_pdf',
@@ -2303,7 +2237,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Storage Gate Song')
         round_id = _create_round(app, [song_id], name='Storage Gate Round')
-        _approve_round(app, round_id)
         app.config['ROUND_MP3_DIR'] = f"{app.instance_path}/missing-rounds-route-test"
 
         with patch('musicround.routes.rounds.generate_pdf') as mock_pdf, \
@@ -2328,7 +2261,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Stale MP3 Song')
         round_id = _create_round(app, [song_id], name='Stale MP3 Round')
-        _approve_round(app, round_id)
 
         def regenerate_mp3(_round_id):
             round_ = Round.query.get(round_id)
@@ -2366,7 +2298,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='SMTP Error Song')
         round_id = _create_round(app, [song_id], name='SMTP Error Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True
@@ -2399,7 +2330,6 @@ class TestRoundEmailRoute:
         user_id = _user_id(app, 'roundsuser')
         song_id = _create_song(app, title='Short Preview Song')
         round_id = _create_round(app, [song_id], name='Blocked Quality Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True
@@ -2457,7 +2387,6 @@ class TestRoundEmailRoute:
         user_id = _user_id(app, 'roundsuser')
         song_id = _create_song(app, title='Redirect Quality Song')
         round_id = _create_round(app, [song_id], name='Redirect Quality Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True
@@ -2493,7 +2422,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Large Redirect Quality Song')
         round_id = _create_round(app, [song_id], name='Large Redirect Quality Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True
@@ -2531,7 +2459,6 @@ class TestRoundEmailRoute:
         _login(app, client)
         song_id = _create_song(app, title='Unexpected Quality Error Song')
         round_id = _create_round(app, [song_id], name='Unexpected Quality Error Round')
-        _approve_round(app, round_id)
         with app.app_context():
             round_ = Round.query.get(round_id)
             round_.mp3_generated = True

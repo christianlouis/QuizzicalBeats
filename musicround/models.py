@@ -296,6 +296,9 @@ class Round(db.Model):
     review_notes = db.Column(db.Text, nullable=True)
     approved_at = db.Column(db.DateTime, nullable=True)
     approved_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    # Public Spotify playlist that ships with the round (kits sell the playlist link, never MP3s).
+    playlist_title = db.Column(db.String(100), nullable=True)
+    playlist_public_after = db.Column(db.DateTime, nullable=True)
 
     __table_args__ = (
         db.Index('idx_round_created_at', 'created_at'),
@@ -379,7 +382,7 @@ class DeezerAccount(db.Model):
 
 
 class RoundPlaylist(db.Model):
-    """Personal streaming playlist for a saved round and a linked provider account."""
+    """Streaming playlist for a saved round; the owner's Spotify one can be public."""
     __tablename__ = 'round_playlist'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -391,6 +394,11 @@ class RoundPlaylist(db.Model):
     status = db.Column(db.String(16), nullable=False, default='idle')
     operation_id = db.Column(db.String(32))
     started_at = db.Column(db.DateTime)
+    is_public = db.Column(db.Boolean, nullable=False, default=False)
+    synced_songs = db.Column(db.Text)
+    synced_title = db.Column(db.String(100))
+    last_error = db.Column(db.String(300))
+    last_attempt_at = db.Column(db.DateTime)
 
     round = db.relationship('Round', backref=db.backref('streaming_playlists',
                                                          cascade='all, delete-orphan'))
