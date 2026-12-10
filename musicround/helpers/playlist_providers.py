@@ -1,4 +1,8 @@
-"""Resolve saved recordings and write personal, private playlists using the providers' APIs."""
+"""Resolve saved recordings and write round playlists using the providers' APIs.
+
+Deezer exports stay private. The round owner's Spotify playlist is created private and
+is switched to public once the round has been played (see services.round_playlists).
+"""
 
 import re
 import unicodedata
@@ -22,7 +26,8 @@ _BASE = {'spotify': 'https://api.spotify.com/v1', 'deezer': 'https://api.deezer.
 _BAD_RESPONSE = 'The streaming service returned an unexpected response. Please try again.'
 
 
-def _request(provider, method, path, token, *, params=None, body=None, creating=False):
+def _request(provider, method, path, token, *, params=None, body=None, creating=False,
+             empty_ok=False):
     if provider not in _BASE:
         raise PlaylistProviderError('Unknown streaming service.')
     if not token:
@@ -56,6 +61,8 @@ def _request(provider, method, path, token, *, params=None, body=None, creating=
         raise PlaylistProviderError('The streaming service could not complete the request. Try again.',
                                     provider_status=status, creation_uncertain=creating and status >= 500)
     if payload is None:
+        if empty_ok:
+            return {}
         raise PlaylistProviderError(_BAD_RESPONSE, creation_uncertain=creating)
     return payload
 
@@ -151,12 +158,14 @@ def resolve_track(provider, token, song):
     return matches.pop() if len(matches) == 1 else None
 
 
-def create_playlist(provider, token, name):
-    """Create an empty personal playlist. The caller checkpoints its ID before adding tracks."""
+def create_playlist(provider, token, name, description=None):
+    """Create an empty private playlist. The caller checkpoints its ID before adding tracks."""
     title = str(name).strip()[:100]
     if provider == 'spotify':
-        result = _request(provider, 'POST', 'me/playlists', token, creating=True,
-                          body={'name': title, 'public': False})
+        body = {'name': title, 'public': False}
+        if description:
+            body['description'] = str(description)[:300]
+        result = _request(provider, 'POST', 'me/playlists', token, creating=True, body=body)
     else:
         result = _request(provider, 'POST', 'user/me/playlists', token, creating=True,
                           params={'title': title, 'public': '0'})
@@ -167,8 +176,12 @@ def create_playlist(provider, token, name):
     return remote_id
 
 
-def _check_destination(provider, token, playlist_id, account_id):
-    """Verify ownership and visibility before sending the quiz answers to either service."""
+def _check_destination(provider, token, playlist_id, account_id, *, public=False, name=None):
+    """Verify ownership and visibility before sending the quiz answers to either service.
+
+    Spotify playlists are brought to the requested visibility (and name) with one details
+    update; Deezer exports must stay private.
+    """
     path = f'playlists/{playlist_id}' if provider == 'spotify' else f'playlist/{playlist_id}'
     params = {'fields': 'public,owner(id)'} if provider == 'spotify' else None
 
@@ -188,7 +201,14 @@ def _check_destination(provider, token, playlist_id, account_id):
         return item.get('public')
 
     visibility = details()
-    if provider == 'deezer' and visibility is True:
+    if provider == 'spotify':
+        changes = {} if visibility is public else {'public': bool(public)}
+        if name:
+            changes['name'] = str(name).strip()[:100]
+        if changes:
+            _request(provider, 'PUT', path, token, body=changes, empty_ok=True)
+        return
+    if visibility is True:
         # Some Deezer responses only honor a separate privacy update after creation.
         _request(provider, 'POST', path, token, params={'public': '0'})
         visibility = details()
@@ -241,12 +261,18 @@ def validate_tracks(provider, track_ids):
     return track_ids
 
 
-def sync_tracks(provider, token, playlist_id, track_ids, *, account_id):
-    """Make the app-created playlist match the round, including deletions and reordering."""
+def sync_tracks(provider, token, playlist_id, track_ids, *, account_id, public=False, name=None):
+    """Make the app-created playlist match the round, including deletions and reordering.
+
+    ``public`` and ``name`` only apply to Spotify; Deezer exports always stay private.
+    """
     if not _id(playlist_id, provider):
         raise PlaylistProviderError('The saved playlist ID is invalid.')
     desired = validate_tracks(provider, track_ids)
-    _check_destination(provider, token, playlist_id, account_id)
+    if provider == 'spotify':
+        _check_destination(provider, token, playlist_id, account_id, public=public, name=name)
+    else:
+        _check_destination(provider, token, playlist_id, account_id)
     if provider == 'deezer':
         _deezer_sync(f'playlist/{playlist_id}/tracks', token, desired)
         return

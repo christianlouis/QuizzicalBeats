@@ -122,7 +122,6 @@ DEEZER_ENRICHMENT_REQUEST_DELAY_SECONDS = 0.1
 
 ROUND_REVIEW_STATUSES = {"draft", "reviewed", "approved", "blocked", "rejected", "sent"}
 ROUND_MANUAL_REVIEW_STATUSES = {"draft", "reviewed", "approved", "blocked", "rejected"}
-ROUND_DELIVERABLE_REVIEW_STATUSES = {"approved", "sent"}
 DEFAULT_USER_TIMEZONE = "Europe/Berlin"
 DEFAULT_MP3_DURATION_TOLERANCE_SECONDS = 30.0
 MIN_MP3_DURATION_MISMATCH_BLOCK_SECONDS = 40.0
@@ -1591,43 +1590,11 @@ def _require_round_delivery_review(
     admin_override_user_id: int | None = None,
     override_reason: str | None = None,
 ) -> dict[str, Any]:
-    status = round_obj.review_status or "draft"
-    if status in ROUND_DELIVERABLE_REVIEW_STATUSES:
-        return {"allowed": True, "status": status, "override": False}
+    """Rounds need no editorial approval any more; only the package quality gate blocks.
 
-    override_admin = None
-    if admin_override_user_id is not None:
-        override_admin = _find_user(admin_override_user_id)
-        if not override_admin.is_admin:
-            raise AutomationError(
-                "Only an admin can override round review status before delivery.",
-                details={
-                    "status": "review_override_forbidden",
-                    "round_id": round_obj.id,
-                    "review_status": status,
-                    "hints": ["Approve the round first or retry with an admin override."],
-                },
-            )
-        return {
-            "allowed": True,
-            "status": status,
-            "override": True,
-            "override_user_id": override_admin.id,
-            "override_reason": (override_reason or "").strip() or None,
-        }
-
-    raise AutomationError(
-        f"Round review status is {status}; approve it before email delivery.",
-        details={
-            "status": "review_not_approved",
-            "round_id": round_obj.id,
-            "review_status": status,
-            "hints": [
-                "Open the bundle review page and approve the round before scheduling or sending email.",
-                "Admin-level workflows may pass an explicit override for urgent delivery.",
-            ],
-        },
-    )
+    The override arguments are accepted for API compatibility and ignored.
+    """
+    return {"allowed": True, "status": round_obj.review_status or "draft", "override": False}
 
 
 def _mark_round_blocked(round_obj: Round, notes: str | None = None) -> None:
@@ -2717,10 +2684,10 @@ def round_review_payload(
         quality_error = str(exc)
 
     review_gate = {
-        "deliverable": (round_obj.review_status or "draft") in ROUND_DELIVERABLE_REVIEW_STATUSES,
+        # No approval step: a round is deliverable whenever the quality check passes.
+        "deliverable": bool(quality and quality.get("ok")),
         "status": round_obj.review_status or "draft",
-        "requires_approval": (round_obj.review_status or "draft") not in ROUND_DELIVERABLE_REVIEW_STATUSES,
-        "allowed_delivery_statuses": sorted(ROUND_DELIVERABLE_REVIEW_STATUSES),
+        "requires_approval": False,
     }
     return {
         "round": _round_summary(round_obj),
@@ -2751,62 +2718,12 @@ def round_review_payload(
     }
 
 
-def update_round_review_status(
-    round_id: int,
-    review_status: str,
-    notes: str | None = None,
-    reviewer_user_id: int | None = None,
-    include_review_payload: bool = False,
-) -> dict[str, Any]:
-    """Approve, block, reject, or reset a round for review workflows."""
-    round_obj = db.session.get(Round, round_id)
-    if not round_obj:
-        raise AutomationError(f"Round {round_id} was not found.")
-    reviewer = _find_user(reviewer_user_id) if reviewer_user_id is not None else None
-    status = _validate_round_review_status(review_status, allow_system_status=False)
-    previous_status = round_obj.review_status
-    previous_notes = round_obj.review_notes
-    next_notes = (notes or "").strip() or None
-
-    round_obj.review_status = status
-    round_obj.review_notes = next_notes
-    if status == "approved":
-        round_obj.approved_at = datetime.utcnow()
-        round_obj.approved_by_id = reviewer.id if reviewer else None
-    else:
-        round_obj.approved_at = None
-        round_obj.approved_by_id = None
-    round_obj.updated_at = datetime.utcnow()
-    if previous_status != status or previous_notes != next_notes:
-        _record_round_access_event(
-            round_obj,
-            "review_status_updated",
-            actor_user_id=reviewer.id if reviewer else None,
-            details=json.dumps(
-                {
-                    "previous_status": previous_status,
-                    "new_status": status,
-                    "notes_changed": previous_notes != next_notes,
-                },
-                sort_keys=True,
-            ),
-        )
-    db.session.commit()
-    result = {
-        "updated": True,
-        "round": _round_summary(round_obj),
-    }
-    if include_review_payload:
-        result["review_payload"] = round_review_payload(round_id, user_id=reviewer.id if reviewer else None)
-    return result
-
-
 def assert_round_ready_for_delivery(
     round_id: int,
     admin_override_user_id: int | None = None,
     review_override_reason: str | None = None,
 ) -> dict[str, Any]:
-    """Validate that a round is approved or explicitly admin-overridden for delivery."""
+    """Confirm the round exists; delivery no longer needs an approval step."""
     round_obj = db.session.get(Round, round_id)
     if not round_obj:
         raise AutomationError(f"Round {round_id} was not found.")
@@ -8169,11 +8086,8 @@ def _round_export_summary(export: RoundExport) -> dict[str, Any]:
 
 def _plan_missing_deliverables(plan: PlannedQuizRound) -> list[str]:
     missing = []
-    if not plan.round_id:
+    if not plan.round_id or not plan.round:
         missing.append("round")
-        missing.append("approved_round")
-    elif not plan.round or (plan.round.review_status or "draft") not in ROUND_DELIVERABLE_REVIEW_STATUSES:
-        missing.append("approved_round")
 
     if not plan.export_id:
         missing.append("scheduled_email")
@@ -8191,7 +8105,6 @@ def _planned_quiz_deliverable_status(plan: PlannedQuizRound) -> dict[str, Any]:
         "complete": not missing,
         "missing": missing,
         "needs_round": "round" in missing,
-        "needs_approval": "approved_round" in missing,
         "needs_scheduled_email": "scheduled_email" in missing,
         "due_at": _datetime_payload(due_at),
         "due_warning": due_warning,

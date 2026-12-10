@@ -55,7 +55,6 @@ ROUND_MP3_STATUS_EXISTS = 'exists'
 ROUND_MP3_STATUS_GENERATED = 'generated'
 ROUND_MP3_STATUS_REGENERATED = 'regenerated'
 ROUND_SHARE_VALID_ROLES = {'viewer', 'comment', 'editor', 'producer', 'admin'}
-ROUND_SHARE_REVIEW_ROLES = {'comment', 'editor', 'producer', 'admin'}
 ROUND_SHARE_EDIT_ROLES = {'editor', 'producer', 'admin'}
 ROUND_SHARE_PRODUCE_ROLES = {'producer', 'admin'}
 ROUND_SHARE_MANAGE_ROLES = {'admin'}
@@ -581,13 +580,6 @@ def _can_edit_round(round_obj):
     return bool(share and share.role in ROUND_SHARE_EDIT_ROLES)
 
 
-def _can_review_round(round_obj):
-    if _can_operate_owned_round(round_obj):
-        return True
-    share = _current_user_round_share(round_obj)
-    return bool(share and share.role in ROUND_SHARE_REVIEW_ROLES)
-
-
 def _can_comment_round(round_obj):
     if _can_operate_owned_round(round_obj) or round_obj.user_id is None:
         return True
@@ -995,6 +987,8 @@ def round_detail(round_id):
             'round_detail.html',
             round=rnd,
             songs=ordered_songs,
+            public_playlist=round_playlists.public_playlist_status(rnd),
+            can_manage_public_playlist=(rnd.user_id == current_user.id or current_user.is_admin),
             playlist_controls=playlist_controls,
             playlist_notice=playlist_notice,
             user_info=user_info,
@@ -1230,34 +1224,59 @@ def update_round_songs(round_id):
     return redirect(url_for('rounds.round_detail', round_id=round_id))
 
 
-@rounds_bp.route('/<int:round_id>/review', methods=['POST'])
+@rounds_bp.post('/<int:round_id>/public-playlist')
 @login_required
-def update_round_review(round_id):
-    """Update human review state for a round."""
-    rnd = _get_visible_round_or_404(round_id)
-    if not _can_review_round(rnd):
+def update_public_playlist(round_id):
+    """Set the round playlist's neutral title / publish date, then sync it to Spotify now."""
+    rnd = _get_producible_round_or_404(round_id)
+    if rnd.user_id != current_user.id and not current_user.is_admin:
         abort(403)
-    status = (request.form.get('review_status') or '').strip().lower()
-    notes = (request.form.get('review_notes') or '').strip() or None
-    if status not in {'draft', 'reviewed', 'approved', 'blocked', 'rejected'}:
-        return _automation_error_response(AutomationError('Invalid review status.'), 400)
+    action = request.form.get('action', 'save')
+    if action == 'publish_now':
+        rnd.playlist_public_after = datetime.utcnow()
+    elif action == 'save':
+        title = (request.form.get('playlist_title') or '').strip()[:100]
+        rnd.playlist_title = title or None
+        raw_date = (request.form.get('playlist_public_after') or '').strip()
+        if raw_date:
+            try:
+                rnd.playlist_public_after = datetime.strptime(raw_date, '%Y-%m-%d')
+            except ValueError:
+                flash('Use a date like 2026-12-17 for the publish date.', 'warning')
+                return redirect(url_for('rounds.round_detail', round_id=round_id,
+                                        _anchor='streaming-playlists'), code=303)
+        else:
+            rnd.playlist_public_after = None
+    elif action != 'sync':
+        abort(400)
+    db.session.commit()
 
-    result = automation.update_round_review_status(
-        round_id=round_id,
-        review_status=status,
-        notes=notes,
-        reviewer_user_id=current_user.id,
-    )
-    rnd = db.session.get(Round, round_id)
-
-    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-        return jsonify({
-            'success': True,
-            'review_status': result['round']['review_status'],
-            'approved_at': rnd.approved_at.isoformat() if rnd.approved_at else None,
-        })
-    flash('Round review status updated', 'success')
-    return redirect(url_for('rounds.round_detail', round_id=round_id))
+    if rnd.user_id == current_user.id and current_user.spotify_id:
+        token = get_current_user_spotify_token()
+        if not token:
+            notice = dict(message='Connect your Spotify account to create the round playlist.',
+                          level='warning', reconnect=True)
+        else:
+            try:
+                notice = round_playlists.export_round_playlist(
+                    rnd, current_user.id, 'spotify', current_user.spotify_id, token,
+                    allow_partial=True,
+                    checked_library=request.form.get('checked_library') == '1',
+                )
+            except PlaylistProviderError as exc:
+                notice = dict(message=str(exc), level='warning', reconnect=exc.reconnect)
+            except round_playlists.PlaylistBusy as exc:
+                notice = dict(message=str(exc), level='warning')
+            except SQLAlchemyError:
+                db.session.rollback()
+                notice = dict(message='Could not save the playlist status. Reopen this round to retry.',
+                              level='warning')
+        session['round_playlist_notice'] = dict(notice, round_id=round_id,
+                                                user_id=current_user.id, provider='spotify')
+    else:
+        flash('Saved. The owner\'s Spotify playlist updates within a few minutes.', 'success')
+    return redirect(url_for('rounds.round_detail', round_id=round_id,
+                            _anchor='streaming-playlists'), code=303)
 
 
 @rounds_bp.route('/<int:round_id>/comments', methods=['POST'])

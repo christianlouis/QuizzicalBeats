@@ -96,15 +96,6 @@ def _future_schedule_pair(days=7):
     return f"{scheduled_at.isoformat()}Z", f"{due_at.isoformat()}Z", scheduled_at
 
 
-def _approve_round(round_id, reviewer=None):
-    round_obj = db.session.get(Round, round_id)
-    round_obj.review_status = "approved"
-    round_obj.approved_at = datetime.utcnow()
-    round_obj.approved_by_id = reviewer.id if reviewer else None
-    db.session.commit()
-    return round_obj
-
-
 class DeezerIsrcStub:
     def __init__(self, tracks):
         self.tracks = tracks
@@ -2410,7 +2401,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
 
             with (
                 patch(
@@ -2444,30 +2434,9 @@ class TestAssetInspection:
             round_obj = db.session.get(Round, round_id)
             assert round_obj.review_status == "blocked"
 
-    def test_email_round_blocks_draft_until_approved(self, app):
+    def test_email_round_sends_draft_without_approval_and_marks_sent(self, app, tmp_path):
         with app.app_context():
             user = _create_user()
-            song = _create_song(title="Draft", artist="Artist")
-            round_id = automation.create_round(
-                name="Draft Round",
-                round_type="manual",
-                song_ids=[song.id],
-            )["round"]["id"]
-
-            with patch("musicround.services.automation.generate_round_assets") as mock_assets:
-                with pytest.raises(automation.AutomationError, match="approve") as exc_info:
-                    automation.email_round(round_id, user_id=user.id)
-
-            mock_assets.assert_not_called()
-            assert exc_info.value.details["status"] == "review_not_approved"
-            assert exc_info.value.details["review_status"] == "draft"
-            assert RoundExport.query.filter_by(round_id=round_id).count() == 0
-
-    def test_email_round_admin_override_can_send_draft_and_marks_sent(self, app, tmp_path):
-        with app.app_context():
-            user = _create_user()
-            admin = _create_user(username="admin", email="admin@example.test")
-            admin.is_admin = True
             song = _create_song(title="Override", artist="Artist")
             round_id = automation.create_round(
                 name="Override Round",
@@ -2493,15 +2462,11 @@ class TestAssetInspection:
                     return_value=(True, "sent"),
                 ),
             ):
-                result = automation.email_round(
-                    round_id,
-                    user_id=user.id,
-                    admin_override_user_id=admin.id,
-                    review_override_reason="Smoke test",
-                )
+                result = automation.email_round(round_id, user_id=user.id)
 
             assert result["success"] is True
-            assert result["review_gate"]["override"] is True
+            assert result["review_gate"]["allowed"] is True
+            assert result["review_gate"]["override"] is False
             round_obj = db.session.get(Round, round_id)
             assert round_obj.review_status == "sent"
             export = RoundExport.query.filter_by(round_id=round_id).one()
@@ -2517,7 +2482,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, _, scheduled_at = _future_schedule_pair()
 
             with (
@@ -2559,7 +2523,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
 
             with (
                 patch(
@@ -2596,7 +2559,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
 
             with (
                 patch(
@@ -2619,30 +2581,6 @@ class TestAssetInspection:
             assert result["export"]["scheduled_for"] == "2099-07-09T17:00:00Z"
             assert result["timezone"] == "America/New_York"
 
-    def test_schedule_round_email_blocks_draft_before_generation(self, app):
-        with app.app_context():
-            _configure_mail(app)
-            user = _create_user()
-            song = _create_song(title="Draft Scheduled", artist="Artist")
-            round_id = automation.create_round(
-                name="Draft Scheduled Round",
-                round_type="manual",
-                song_ids=[song.id],
-            )["round"]["id"]
-            scheduled_for, _, _ = _future_schedule_pair()
-
-            with patch("musicround.services.automation.generate_round_assets") as mock_assets:
-                with pytest.raises(automation.AutomationError, match="approve") as exc_info:
-                    automation.schedule_round_email(
-                        round_id,
-                        scheduled_for=scheduled_for,
-                        user_id=user.id,
-                    )
-
-            mock_assets.assert_not_called()
-            assert exc_info.value.details["status"] == "review_not_approved"
-            assert RoundExport.query.filter_by(round_id=round_id).count() == 0
-
     def test_schedule_round_email_rejects_review_override(self, app):
         with app.app_context():
             _configure_mail(app)
@@ -2655,7 +2593,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, _, _ = _future_schedule_pair()
 
             with patch("musicround.services.automation.generate_round_assets") as mock_assets:
@@ -2706,90 +2643,14 @@ class TestAssetInspection:
                 result = automation.round_review_payload(round_id, user_id=user.id)
 
             assert result["round"]["review_status"] == "draft"
-            assert result["review_gate"]["requires_approval"] is True
+            assert result["review_gate"]["requires_approval"] is False
+            assert result["review_gate"]["deliverable"] is False
             assert result["songs"][0]["position"] == 1
             assert result["songs"][0]["preview_status"]["has_preview"] is True
             assert result["songs"][0]["usage_warning"]["song"]["id"] == song.id
             assert result["audio_scripts"][0]["script_type"] == "intro"
             assert result["quality"]["status"] == "needs_substitution"
             assert result["repair_hints"] == ["replace position 1"]
-
-    def test_update_round_review_status_is_lightweight_by_default(self, app):
-        with app.app_context():
-            user = _create_user()
-            song = _create_song(title="Lightweight Review", artist="Artist")
-            round_id = automation.create_round(
-                name="Lightweight Review Round",
-                round_type="manual",
-                song_ids=[song.id],
-                user_id=user.id,
-            )["round"]["id"]
-
-            with patch("musicround.services.automation.round_repair_report") as mock_repair:
-                result = automation.update_round_review_status(
-                    round_id,
-                    review_status="reviewed",
-                    notes="Ready for final approval.",
-                    reviewer_user_id=user.id,
-                )
-
-            mock_repair.assert_not_called()
-            assert result["updated"] is True
-            assert "review_payload" not in result
-            assert result["round"]["review_status"] == "reviewed"
-            event = RoundAccessEvent.query.filter_by(
-                round_id=round_id,
-                action="review_status_updated",
-            ).one()
-            assert event.actor_user_id == user.id
-            assert json.loads(event.details) == {
-                "previous_status": "draft",
-                "new_status": "reviewed",
-                "notes_changed": True,
-            }
-
-    def test_update_round_review_status_can_return_payload_when_requested(self, app):
-        with app.app_context():
-            user = _create_user()
-            song = _create_song(title="Payload Review", artist="Artist")
-            round_id = automation.create_round(
-                name="Payload Review Round",
-                round_type="manual",
-                song_ids=[song.id],
-                user_id=user.id,
-            )["round"]["id"]
-
-            with patch(
-                "musicround.services.automation.round_repair_report",
-                return_value={"ok": True, "status": "ok", "hints": []},
-            ) as mock_repair:
-                result = automation.update_round_review_status(
-                    round_id,
-                    review_status="approved",
-                    reviewer_user_id=user.id,
-                    include_review_payload=True,
-                )
-
-            mock_repair.assert_called_once()
-            assert result["review_payload"]["quality"]["status"] == "ok"
-
-    def test_update_round_review_status_rejects_manual_sent(self, app):
-        with app.app_context():
-            user = _create_user()
-            song = _create_song(title="Manual Sent", artist="Artist")
-            round_id = automation.create_round(
-                name="Manual Sent Round",
-                round_type="manual",
-                song_ids=[song.id],
-                user_id=user.id,
-            )["round"]["id"]
-
-            with pytest.raises(automation.AutomationError, match="review_status"):
-                automation.update_round_review_status(
-                    round_id,
-                    review_status="sent",
-                    reviewer_user_id=user.id,
-                )
 
     def test_schedule_round_email_blocks_past_delivery_before_generation(self, app):
         with app.app_context():
@@ -2825,7 +2686,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             existing = RoundExport(
                 round_id=round_id,
                 user_id=user.id,
@@ -2905,7 +2765,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, _, _ = _future_schedule_pair()
 
             with (
@@ -2943,7 +2802,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             app.config["ROUND_MP3_DIR"] = os.path.join(app.instance_path, "missing-rounds")
             scheduled_for, _, _ = _future_schedule_pair()
 
@@ -3066,7 +2924,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, _, _ = _future_schedule_pair()
             with (
                 patch(
@@ -3159,7 +3016,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, due_at, _ = _future_schedule_pair()
             with (
                 patch(
@@ -3201,7 +3057,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, due_at, _ = _future_schedule_pair()
             with (
                 patch(
@@ -3247,7 +3102,6 @@ class TestAssetInspection:
                 round_type="manual",
                 song_ids=[song.id],
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             scheduled_for, due_at, _ = _future_schedule_pair()
             with (
                 patch(
@@ -4416,7 +4270,6 @@ class TestAgentPlanningAutomation:
                 song_ids=[song.id],
                 user_id=user.id,
             )["round"]["id"]
-            _approve_round(round_id, reviewer=user)
             export = RoundExport(
                 round_id=round_id,
                 user_id=user.id,
@@ -4450,7 +4303,6 @@ class TestAgentPlanningAutomation:
             assert created["plan"]["due_at"] == "2026-07-09T15:00:00Z"
             assert created["plan"]["missing_deliverables"] == [
                 "round",
-                "approved_round",
                 "scheduled_email",
             ]
             assert listed["count"] == 1

@@ -150,49 +150,56 @@ def get_current_user_spotify_token():
     if not current_user or not current_user.is_authenticated:
         current_app.logger.error("No authenticated user")
         return None
+    return get_user_spotify_token(current_user, notify=True)
 
-    normalized_legacy_token = _normalize_legacy_user_spotify_token(current_user)
+
+def get_user_spotify_token(user, notify=False):
+    """Return a valid Spotify access token for ``user``, refreshing it if needed.
+
+    Works outside a request (background playlist sync), so it only flashes a
+    reconnect hint when ``notify`` is set.
+
+    Args:
+        user: The User whose linked Spotify account should be used.
+        notify: Flash a reconnect message when the refresh token was revoked.
+
+    Returns:
+        The access token, or None when the account cannot be used.
+    """
+    if user is None:
+        return None
+    normalized_legacy_token = _normalize_legacy_user_spotify_token(user)
     if normalized_legacy_token:
         db.session.commit()
-        current_app.logger.info("Normalized legacy Spotify token payload for user %s.", current_user.id)
-    
-    # Check if token exists and is valid
-    if (current_user.spotify_token and 
-        current_user.spotify_token_expiry and 
-        current_user.spotify_token_expiry > datetime.now() + timedelta(minutes=5)):
-        # Token is valid and not about to expire
-        current_app.logger.debug(f"Using valid Spotify token for user {current_user.id}")
-        return current_user.spotify_token
-    
-    # Token is missing or about to expire - try to refresh
-    if current_user.spotify_refresh_token:
-        current_app.logger.info(f"Refreshing Spotify token for user {current_user.id}")
+        current_app.logger.info("Normalized legacy Spotify token payload for user %s.", user.id)
 
-        # Try to refresh the token
+    if (user.spotify_token and user.spotify_token_expiry
+            and user.spotify_token_expiry > datetime.now() + timedelta(minutes=5)):
+        current_app.logger.debug(f"Using valid Spotify token for user {user.id}")
+        return user.spotify_token
+
+    if user.spotify_refresh_token:
+        current_app.logger.info(f"Refreshing Spotify token for user {user.id}")
         try:
-            token_info = refresh_spotify_token(current_user.spotify_refresh_token)
+            token_info = refresh_spotify_token(user.spotify_refresh_token)
         except SpotifyTokenRevokedError:
-            _clear_user_spotify_tokens(current_user)
-            flash("Your Spotify connection has expired. Please reconnect your Spotify account.", "warning")
+            _clear_user_spotify_tokens(user)
+            if notify:
+                flash("Your Spotify connection has expired. Please reconnect your Spotify account.",
+                      "warning")
             return None
 
         if token_info and 'access_token' in token_info:
-            # Update token in database
-            current_user.spotify_token = token_info['access_token']
-            expires_in = token_info.get('expires_in', 3600)  # Default to 1 hour if not specified
-            current_user.spotify_token_expiry = datetime.now() + timedelta(seconds=expires_in)
-            
-            # Update refresh token if a new one was provided
+            user.spotify_token = token_info['access_token']
+            expires_in = token_info.get('expires_in', 3600)
+            user.spotify_token_expiry = datetime.now() + timedelta(seconds=expires_in)
             if 'refresh_token' in token_info:
-                current_user.spotify_refresh_token = token_info['refresh_token']
-            
+                user.spotify_refresh_token = token_info['refresh_token']
             db.session.commit()
-            current_app.logger.info(f"Successfully refreshed Spotify token for user {current_user.id}")
-            
-            return current_user.spotify_token
-    
-    # If we get here, we couldn't refresh the user's token
-    current_app.logger.error(f"Failed to get valid Spotify token for user {current_user.id}")
+            current_app.logger.info(f"Successfully refreshed Spotify token for user {user.id}")
+            return user.spotify_token
+
+    current_app.logger.error(f"Failed to get valid Spotify token for user {user.id}")
     return None
 
 

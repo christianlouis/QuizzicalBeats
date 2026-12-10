@@ -637,6 +637,10 @@ def create_app(config=None):
         logger.info("Started %s import worker(s)", len(workers))
     else:
         logger.info("Import workers disabled; set IMPORT_WORKERS_ENABLED=true to start them")
+
+    # Keep every round's Spotify playlist in sync and publish it once the round is due.
+    from musicround.services import round_playlists
+    app.config['round_playlist_sweeper'] = round_playlists.start_sweeper(app)
     
     # Return the app
     return app

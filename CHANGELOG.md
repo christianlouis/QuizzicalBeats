@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Every round gets a Spotify playlist in its owner's account, kept in sync by a
+  background sweep (`ROUND_PLAYLIST_AUTO_SYNC`, `ROUND_PLAYLIST_SYNC_INTERVAL`,
+  `ROUND_PLAYLIST_SYNC_BATCH`). It has a neutral title (quiz words stripped,
+  editable), starts private and turns public once the round is due: an explicit
+  date, else `ROUND_PLAYLIST_PUBLIC_AFTER_DAYS` (14) after creation, never before
+  the day after a planned quiz. Kits link this playlist instead of the MP3.
+
+### Removed
+- The round approval workflow (draft/reviewed/approved). Email delivery and
+  planned quiz deliverables no longer wait for approval; the package quality
+  check (missing previews/MP3, song count, PDF) is the only gate. The
+  `update_round_review_status` MCP tool and `/rounds/<id>/review` route are gone.
+
 ### Security
 - Spotify, Google, Authentik, and Dropbox OAuth access/refresh tokens are now
   encrypted at rest with Fernet (optional `OAUTH_TOKEN_ENCRYPTION_KEY`, default

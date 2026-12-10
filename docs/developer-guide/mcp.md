@@ -108,7 +108,6 @@ The MCP server exposes these tools:
 | `generate_round_assets` | Generate the round PDF and/or MP3 and return the round review URL path. |
 | `generate_round_assets_batch` | Generate PDF and/or MP3 files for several rounds without aborting the whole batch. |
 | `round_review_payload` | Return songs, preview status, usage warnings, scripts, assets, quality, and repair hints for approval. |
-| `update_round_review_status` | Mark a round draft, reviewed, approved, blocked, rejected, or sent. |
 | `inspect_round_mp3` | Check round MP3 duration, loudness, silence, and clipping indicators. |
 | `inspect_round_pdf` | Check round PDF existence and basic structural validity. |
 | `inspect_round_package` | Check preview availability and length, expected generated MP3 length, MP3 quality, and PDF integrity. |
@@ -176,10 +175,10 @@ destructive database operations.
 10. Inspect the generated files and previews with `inspect_round_package`, then
    call `round_review_payload` to review songs, preview status, usage warnings,
    generated audio scripts, asset status, and repair hints.
-11. Mark the round `approved` with `update_round_review_status` before delivery.
-   `send_round_email` and `schedule_round_email` refuse draft, blocked,
-   rejected, or merely reviewed rounds unless an admin-level workflow passes an
-   explicit override.
+11. There is no approval step. The only gate is the package quality check
+   (missing previews or MP3, wrong song count, broken PDF). Every round also
+   gets a Spotify playlist in the owner's account that turns public once the
+   round is due (see the round page, "Public Spotify playlist").
 12. Send the completed bundle with `send_round_email`; it reruns the package
    checks and refuses to send if previews or generated assets look wrong.
 13. For several blocked rounds, call `round_repair_plan_batch`, apply only the
