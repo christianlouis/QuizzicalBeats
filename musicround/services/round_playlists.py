@@ -308,7 +308,8 @@ def auto_sync_round(round_obj, now=None, *, row=_UNSET, latest_quiz=_UNSET):
         export_round_playlist(round_obj, owner.id, 'spotify', owner.spotify_id, token,
                               allow_partial=True)
     except (playlist_providers.PlaylistProviderError, PlaylistBusy) as exc:
-        logger.info('Round %s playlist sync deferred: %s', round_obj.id, exc)
+        logger.info('Round %s playlist sync deferred: %s (%s, HTTP %s)', round_obj.id, exc,
+                    getattr(exc, 'request', None), getattr(exc, 'provider_status', None))
         return 'failed'
     row = owner_playlist(round_obj)
     if row and row.status == 'ready' and row.synced_songs == round_obj.songs:
