@@ -14,8 +14,10 @@ class PlaylistProviderError(RuntimeError):
     """A message safe to show to the quizmaster without leaking request credentials."""
 
     def __init__(self, message, *, auth_required=False, provider_status=None,
-                 creation_uncertain=False, playlist_missing=False):
+                 creation_uncertain=False, playlist_missing=False, request=None):
         super().__init__(message)
+        # "METHOD path" of the failing call, for logs only (IDs, never tokens).
+        self.request = request
         self.reconnect = auth_required
         self.provider_status = provider_status
         self.creation_uncertain = creation_uncertain
@@ -43,6 +45,7 @@ def _request(provider, method, path, token, *, params=None, body=None, creating=
         raise PlaylistProviderError('The streaming service could not be reached. Try again shortly.',
                                     creation_uncertain=creating) from None
     status = response.status_code
+    where = f'{method} {path}'
     try:
         payload = response.json()
     except ValueError:
@@ -51,15 +54,18 @@ def _request(provider, method, path, token, *, params=None, body=None, creating=
     error = payload.get('error') if isinstance(payload, dict) else None
     code = str(error.get('code')) if provider == 'deezer' and isinstance(error, dict) else None
     if status == 429 or code == '4':
-        raise PlaylistProviderError('The streaming service is receiving too many requests. Try again shortly.')
+        raise PlaylistProviderError('The streaming service is receiving too many requests. Try again shortly.',
+                                    request=where)
     if status in (401, 403) or code in ('200', '300'):
         raise PlaylistProviderError('Reconnect your streaming account and grant playlist access.',
-                                    auth_required=True, provider_status=status)
+                                    auth_required=True, provider_status=status, request=where)
     if status == 404 or code == '800':
-        raise PlaylistProviderError('The streaming service could not find this item.', provider_status=404)
+        raise PlaylistProviderError('The streaming service could not find this item.', provider_status=404,
+                                    request=where)
     if not 200 <= status < 300 or error:
         raise PlaylistProviderError('The streaming service could not complete the request. Try again.',
-                                    provider_status=status, creation_uncertain=creating and status >= 500)
+                                    provider_status=status, creation_uncertain=creating and status >= 500,
+                                    request=where)
     if payload is None:
         if empty_ok:
             return {}
