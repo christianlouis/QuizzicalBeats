@@ -764,12 +764,17 @@ def main():
             with contextlib.redirect_stdout(sys.stderr):
                 app = create_app()
             with app.app_context():
-                from musicround.services.automation import refresh_due_seed_sources
+                from musicround.services.automation import (
+                    add_missing_default_seed_sources,
+                    refresh_due_seed_sources,
+                )
 
+                added = add_missing_default_seed_sources()
                 result = refresh_due_seed_sources(
                     max_sources=args.max_sources,
                     candidate_limit=args.candidate_limit,
                 )
+                result['defaults_added_count'] = added['created_count']
                 if args.json_output:
                     print(json.dumps(result, indent=2, sort_keys=True))
                 else:
