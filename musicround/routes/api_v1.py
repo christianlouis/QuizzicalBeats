@@ -65,6 +65,8 @@ _DEFAULT_SCOPES = {
     "MUSIC_API_TOKEN": ("songs:read", "rounds:write"),
     "MCP_BEARER_TOKEN": ("songs:read", "rounds:write"),
     "MUSIC_API_AUDIO_TOKEN": ("songs:read", "audio:read"),
+    # Read-only metadata token for Quizarium's catalog sync and song search.
+    "MUSIC_API_READ_TOKEN": ("songs:read",),
 }
 _REQUESTS: dict[str, list[float]] = {}
 
