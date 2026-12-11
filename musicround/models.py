@@ -761,12 +761,13 @@ class SeedSourceCandidate(db.Model):
 
     EVIDENCE_KEYS = (
         'lastfm_chart', 'lastfm_tag', 'lastfm_listeners', 'lastfm_playcount',
-        'lastfm_url', 'resolution_state',
+        'lastfm_url', 'resolution_state', 'setlist_count', 'last_played',
+        'example_setlists', 'setlist_cover', 'setlist_medley',
     )
 
     @property
     def source_evidence(self):
-        """Return display-safe source evidence (listeners, tag, resolution state)."""
+        """Return display-safe source evidence (listeners, tag, live plays, resolution state)."""
         try:
             data = json.loads(self.raw_metadata or '{}')
         except (TypeError, ValueError):
