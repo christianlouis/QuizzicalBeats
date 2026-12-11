@@ -4045,6 +4045,38 @@ class TestAgentPlanningAutomation:
             assert result["imported"] is False
             assert {item["reason"] for item in result["skipped"]} == {"manual", "not_due"}
 
+    def test_refresh_due_seed_sources_keeps_going_after_unexpected_crash(self, app):
+        with app.app_context():
+            now = datetime(2026, 7, 12, 12, 0, 0)
+            first = SeedSource(
+                name="Crashing chart", source_type="chart", provider="deezer-chart",
+                cadence="daily", active=True, priority=1,
+            )
+            second = SeedSource(
+                name="Healthy chart", source_type="chart", provider="listenbrainz",
+                cadence="daily", active=True, priority=2,
+            )
+            db.session.add_all([first, second])
+            db.session.commit()
+            outcomes = [
+                RuntimeError("db write failed"),
+                {"run": {"status": "success"}, "persisted_candidate_count": 3},
+            ]
+            with patch(
+                "musicround.services.automation.fetch_seed_source_candidates",
+                side_effect=outcomes,
+            ) as fetch:
+                result = automation.refresh_due_seed_sources(now=now)
+
+            assert fetch.call_count == 2
+            assert result["ok"] is False
+            assert result["failed_count"] == 1
+            failed = result["processed"][0]
+            assert failed["source_name"] == "Crashing chart"
+            assert failed["error"].startswith("RuntimeError")
+            assert "db write failed" not in failed["error"]
+            assert result["processed"][1]["status"] == "success"
+
     def test_fetch_seed_source_candidates_rejects_unverified_html_provider(self, app):
         with app.app_context():
             source = automation.register_seed_source(
