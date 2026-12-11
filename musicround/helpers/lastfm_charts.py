@@ -460,3 +460,50 @@ def musicbrainz_artist_aliases(artist_mbid: str) -> list[str]:
         if name and str(name) not in unique:
             unique.append(str(name))
     return unique[:25]
+
+
+def musicbrainz_find_artist(
+    name: str,
+    artist_type: str | None = None,
+    country: str | None = None,
+) -> str | None:
+    """Return the MBID of the artist whose name matches exactly, or None.
+
+    Only exact (accent/punctuation-folded) name or alias matches with a search score
+    of at least 90 count. ``artist_type`` ("Person"/"Group") and ``country`` (ISO code)
+    narrow homonyms such as the many bands called "Queen". Ambiguity returns None.
+    """
+    wanted = fold_identity(name)
+    if not wanted:
+        return None
+    try:
+        result = _musicbrainz().search_artists(artist=name, limit=10)
+    except Exception:  # pylint: disable=broad-except
+        return None
+    matches = []
+    for artist in (result or {}).get("artist-list") or []:
+        if not isinstance(artist, dict):
+            continue
+        try:
+            score = int(artist.get("ext:score") or 0)
+        except (TypeError, ValueError):
+            score = 0
+        names = [artist.get("name"), artist.get("sort-name")]
+        names.extend(
+            alias.get("alias") for alias in artist.get("alias-list") or [] if isinstance(alias, dict)
+        )
+        if score < 90 or wanted not in {fold_identity(item) for item in names if item}:
+            continue
+        if artist_type and str(artist.get("type") or "").casefold() != artist_type.casefold():
+            continue
+        if country and str(artist.get("country") or "").upper() != country.upper():
+            continue
+        mbid = valid_mbid(artist.get("id"))
+        if mbid:
+            matches.append((score, mbid))
+    if not matches:
+        return None
+    matches.sort(reverse=True)
+    if len(matches) > 1 and matches[0][0] == matches[1][0]:
+        return None
+    return matches[0][1]

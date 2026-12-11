@@ -767,14 +767,22 @@ def main():
                 from musicround.services.automation import (
                     add_missing_default_seed_sources,
                     refresh_due_seed_sources,
+                    sync_setlistfm_curated_artist_sources,
                 )
 
                 added = add_missing_default_seed_sources()
+                try:
+                    top_artists = sync_setlistfm_curated_artist_sources()
+                except Exception as exc:  # never block the chart refresh
+                    db.session.rollback()
+                    top_artists = {"status": "failed", "error": str(exc), "created_count": 0}
+                    print(f"setlist.fm artist sync failed: {exc}", file=sys.stderr)
                 result = refresh_due_seed_sources(
                     max_sources=args.max_sources,
                     candidate_limit=args.candidate_limit,
                 )
                 result['defaults_added_count'] = added['created_count']
+                result['setlistfm_artists'] = top_artists
                 for item in result['processed']:
                     if item['status'] == 'failed':
                         print(
