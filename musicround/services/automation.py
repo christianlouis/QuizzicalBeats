@@ -3735,6 +3735,13 @@ def fetch_seed_source_candidates(
                     },
                 )
                 if response.status_code >= 400:
+                    current_app.logger.warning(
+                        "Seed source %s (%s) fetch returned HTTP %s from %s",
+                        source.id,
+                        source.provider,
+                        response.status_code,
+                        urlparse(source.url).hostname,
+                    )
                     raise AutomationError(AUTOMATION_SEED_SOURCE_FETCH_ERROR)
                 content_type = response.headers.get("content-type")
                 payload_text = response.text
@@ -3880,19 +3887,31 @@ def refresh_due_seed_sources(
         else:
             skipped.append({"source_id": source.id, "reason": "unknown_cadence"})
             continue
+        source_id, source_name = source.id, source.name
         try:
-            result = fetch_seed_source_candidates(source.id, limit=candidate_limit)
+            result = fetch_seed_source_candidates(source_id, limit=candidate_limit)
         except AutomationError as exc:
             processed.append({
-                "source_id": source.id,
-                "source_name": source.name,
+                "source_id": source_id,
+                "source_name": source_name,
                 "status": "failed",
                 "error": str(exc),
             })
+        except Exception as exc:  # keep refreshing the remaining sources
+            db.session.rollback()
+            current_app.logger.error(
+                "Seed source refresh crashed for %s: %s", source_id, exc, exc_info=True
+            )
+            processed.append({
+                "source_id": source_id,
+                "source_name": source_name,
+                "status": "failed",
+                "error": f"{type(exc).__name__}: refresh crashed, see job log.",
+            })
         else:
             processed.append({
-                "source_id": source.id,
-                "source_name": source.name,
+                "source_id": source_id,
+                "source_name": source_name,
                 "status": result["run"]["status"] if result.get("run") else "success",
                 "candidate_count": result["persisted_candidate_count"],
             })

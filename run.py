@@ -775,6 +775,13 @@ def main():
                     candidate_limit=args.candidate_limit,
                 )
                 result['defaults_added_count'] = added['created_count']
+                for item in result['processed']:
+                    if item['status'] == 'failed':
+                        print(
+                            f"Catalog source {item['source_id']} ({item['source_name']}) failed: "
+                            f"{item.get('error')}",
+                            file=sys.stderr,
+                        )
                 if args.json_output:
                     print(json.dumps(result, indent=2, sort_keys=True))
                 else:
