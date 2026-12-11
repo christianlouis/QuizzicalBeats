@@ -11,6 +11,7 @@ test. A candidate must have a stable Spotify or Deezer track ID before approval.
 | [Spotify Top 10k snapshot](https://annas-archive.pk/blog/spotify/spotify-top-10k-songs-table.html) | broad popularity | HTML table | Spotify ID and ISRC | verified |
 | [Official Singles Chart](https://www.officialcharts.com/charts/singles-chart/) | UK chart | server-rendered HTML | title and artist, then offline resolution | verified |
 | [Deezer Top Tracks](https://api.deezer.com/chart/0/tracks?limit=100) | global chart | JSON API | Deezer track ID; ISRC from track lookup | verified |
+| [Apple Music most-played songs](https://rss.marketingtools.apple.com/) (DE, UK, US) | storefront charts, also covering German and US mainstream | public JSON feed, no credentials | Apple song ID; ISRC via Deezer/MusicBrainz resolution | verified |
 | [NDR 2 playlist](https://www.ndr.de/ndr2/programm/ndr2-playlist,radioplaylist-ndr2-100.html) | German radio airplay | server-rendered HTML | title and artist, then offline resolution | verified |
 | [ListenBrainz weekly recordings](https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100) | open weekly listens | JSON API | MusicBrainz recording ID, then recording resolution | verified |
 | [Last.fm top tracks](https://www.last.fm/api/show/chart.getTopTracks) and [tag top tracks](https://www.last.fm/api/show/tag.getTopTracks) | listener interest, curated genre/decade tags | JSON API with `LASTFM_API_KEY` | Last.fm track MBID when present, then MusicBrainz ISRC or exact Deezer resolution | verified once a key is configured; paused by default |
@@ -29,9 +30,8 @@ test. A candidate must have a stable Spotify or Deezer track ID before approval.
 | --- | --- | --- |
 | [RADIO BOB! playlist](https://www.radiobob.de/musik/playlist) | The web client references an IRIS search service and station 69 for the national stream, but the observed endpoint returns 404 externally and history requires login. | obtain a documented or permitted endpoint before adding an adapter |
 | [setlist.fm API](https://api.setlist.fm/docs/1.0/index.html) | Structured artist/set/song data, useful for live staples and festival themes. It identifies artists with MusicBrainz IDs but not specific commercial recordings. | API key, per-artist query plan, and recording-resolution step |
-| [Apple Music charts](https://developer.apple.com/documentation/applemusicapi/charts) | Structured storefront charts with Apple song IDs. | developer token plus Apple-ID-to-ISRC resolution |
-| Billboard charts | Current pages return anti-automation/marketing HTML rather than chart rows. | licensed or documented chart feed |
-| German official charts | Current public endpoint rejects the application fetch. | licensed or documented chart feed |
+| Billboard charts | Current pages return anti-automation/marketing HTML rather than chart rows. No-go (#253); US coverage comes from the Apple Music US feed. | licensed or documented chart feed |
+| German official charts | Current public endpoint rejects the application fetch; data is licensed only. No-go (#248); German coverage comes from the Apple Music DE feed. | licensed or documented chart feed |
 | Festival line-up pages | They contain artists, not tracks. | explicit artist-to-track selection policy, such as top recordings or recent setlists |
 
 ## Last.fm adapter
@@ -74,3 +74,14 @@ web service at `https://ws.audioscrobbler.com/2.0/`; it never scrapes last.fm pa
 Album charts and festival line-ups remain research sources. They must never be
 passed through the track parser because an album or artist cannot identify the
 recording that should be imported.
+
+## Apple Music chart adapter
+
+The Apple Music adapter reads Apple's public chart feed
+(`https://rss.marketingtools.apple.com/api/v2/<storefront>/music/most-played/100/songs.json`).
+Only URLs of that exact shape on Apple's feed hosts are refreshable. Each row keeps the Apple
+song ID (the candidate's stable identity), release year, genres, storefront and chart band
+(`chart:top10`, `chart:top40`, `chart:top100`) as evidence. Anything that is not a
+`feed.results` list of songs fails the run as schema drift; HTML responses are rejected.
+The hourly `catalog-sources refresh-due` job creates the DE, UK and US sources if they are
+missing, without touching existing rows, and reads them daily into the review queue.

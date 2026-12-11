@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import urlparse
 import csv
 import json
 import math
@@ -214,6 +215,24 @@ DEFAULT_SEED_SOURCE_DEFINITIONS = [
         "priority": 75,
         "notes": "Structured global Deezer chart with stable Deezer track IDs and rank.",
     },
+    *[
+        {
+            "name": f"Apple Music Top Songs {label}",
+            "source_type": "chart",
+            "provider": "apple-music-chart",
+            "url": (
+                "https://rss.marketingtools.apple.com/api/v2/"
+                f"{storefront}/music/most-played/100/songs.json"
+            ),
+            "cadence": "daily",
+            "priority": priority,
+            "notes": (
+                f"Most-played Apple Music songs for storefront '{storefront}' from Apple's "
+                "public chart feed (no credentials). Apple song IDs; ISRC via resolution."
+            ),
+        }
+        for storefront, label, priority in (("de", "DE", 52), ("gb", "UK", 54), ("us", "US", 56))
+    ],
     {
         "name": "NDR 2 Airplay",
         "source_type": "airplay",
@@ -339,6 +358,7 @@ DEFAULT_SEED_SOURCE_DEFINITIONS = [
 ]
 
 VERIFIED_SEED_SOURCE_PROVIDERS = {
+    "apple-music-chart": "Structured Apple Music chart feed with Apple song IDs",
     "deezer-chart": "Structured chart API with Deezer track IDs",
     "listenbrainz": "Structured weekly listen chart with MusicBrainz recording IDs",
     "ndr-airplay": "Verified NDR 2 airplay page adapter",
@@ -355,6 +375,12 @@ def seed_source_capability(provider: str | None, url: str | None = None) -> dict
             "refreshable": False,
             "status": "research_only",
             "detail": "Research only: albums need a separate track-selection step",
+        }
+    if normalized == "apple-music-chart" and not _apple_music_storefront(url):
+        return {
+            "refreshable": False,
+            "status": "unsupported",
+            "detail": "Apple Music charts need an Apple most-played songs feed URL",
         }
     if normalized in VERIFIED_SEED_SOURCE_PROVIDERS:
         return {"refreshable": True, "status": "verified", "detail": VERIFIED_SEED_SOURCE_PROVIDERS[normalized]}
@@ -3192,6 +3218,31 @@ def seed_default_seed_sources() -> dict[str, Any]:
     }
 
 
+AUTO_ADDED_DEFAULT_SEED_PROVIDERS = frozenset({"apple-music-chart"})
+
+
+def add_missing_default_seed_sources(
+    providers: frozenset[str] = AUTO_ADDED_DEFAULT_SEED_PROVIDERS,
+) -> dict[str, Any]:
+    """Create missing default sources of the given providers, leaving existing rows untouched.
+
+    Unlike :func:`seed_default_seed_sources` this never overwrites operator edits
+    (active flag, priority, notes), so it is safe to run before every scheduled refresh.
+    It is limited to an allowlist of providers so that other default sources an operator
+    deleted on purpose are not recreated.
+    """
+    created = []
+    for definition in DEFAULT_SEED_SOURCE_DEFINITIONS:
+        if definition.get("provider") not in providers:
+            continue
+        name = definition["name"].strip()
+        provider = (definition.get("provider") or "").strip() or None
+        if SeedSource.query.filter_by(name=name, provider=provider).first() is not None:
+            continue
+        created.append(register_seed_source(**definition)["seed_source"])
+    return {"created_count": len(created), "sources": created}
+
+
 def record_seed_source_run(
     seed_source_id: int,
     status: str,
@@ -3232,7 +3283,9 @@ def record_seed_source_run(
 
 def _seed_source_candidate_key(candidate: Mapping[str, Any]) -> str:
     """Build a stable source-local identity without trusting display text alone."""
-    for name in ('isrc', 'spotify_id', 'deezer_id', 'recording_mbid', 'omdb_track_id'):
+    for name in (
+        'isrc', 'spotify_id', 'deezer_id', 'apple_song_id', 'recording_mbid', 'omdb_track_id',
+    ):
         value = str(candidate.get(name) or '').strip()
         if value:
             return f'{name}:{value.casefold()}'
@@ -3564,6 +3617,85 @@ def _seed_source_candidates_from_deezer_chart(
     return candidates
 
 
+APPLE_MUSIC_CHART_HOSTS = {"rss.marketingtools.apple.com", "rss.applemarketingtools.com"}
+
+
+def _apple_music_storefront(url: str | None) -> str | None:
+    """Return the storefront code of an Apple Music chart feed URL, if it is one."""
+    parsed = urlparse(url or "")
+    if parsed.scheme != "https" or (parsed.hostname or "").casefold() not in APPLE_MUSIC_CHART_HOSTS:
+        return None
+    match = re.match(r"^/api/v2/([a-z]{2})/music/most-played/\d{1,3}/songs\.json$", parsed.path)
+    return match.group(1) if match else None
+
+
+def _seed_source_candidates_from_apple_music_chart(
+    payload: Any,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Parse Apple's public most-played songs feed into review-only candidates.
+
+    Fails closed on schema drift: anything that is not a ``feed.results`` list of
+    ``kind == "songs"`` entries raises instead of falling back to generic parsing.
+    """
+    feed = payload.get("feed") if isinstance(payload, dict) else None
+    rows = feed.get("results") if isinstance(feed, dict) else None
+    if not isinstance(rows, list):
+        raise AutomationError("Apple Music chart schema drift: feed.results is missing.")
+    storefront = str(feed.get("country") or "").strip().casefold() or None
+    chart_updated = str(feed.get("updated") or "").strip() or None
+    candidates = []
+    for row_number, row in enumerate(rows, start=1):
+        if len(candidates) >= limit:
+            break
+        if not isinstance(row, dict) or row.get("kind") not in (None, "songs"):
+            continue
+        title = str(row.get("name") or "").strip()
+        artist = str(row.get("artistName") or "").strip()
+        apple_id = str(row.get("id") or "").strip()
+        if not apple_id.isdigit():
+            continue
+        candidate = _playlist_candidate(
+            row_number,
+            f"{artist} - {title}",
+            title,
+            artist,
+            issues=["isrc_requires_resolution"],
+        )
+        if not candidate:
+            continue
+        release_date = str(row.get("releaseDate") or "").strip()
+        year = int(release_date[:4]) if re.match(r"^\d{4}", release_date) else None
+        genres = [
+            str(genre.get("name")).strip()
+            for genre in row.get("genres") or []
+            if isinstance(genre, dict) and genre.get("name")
+        ]
+        band = "top10" if row_number <= 10 else ("top40" if row_number <= 40 else "top100")
+        candidate.update({
+            "apple_song_id": apple_id,
+            "source_rank": row_number,
+            "year": year,
+            "release_date": release_date or None,
+            "genres": genres,
+            "apple_url": str(row.get("url") or "").strip() or None,
+            "apple_artwork_url": str(row.get("artworkUrl100") or "").strip() or None,
+            "storefront": storefront,
+            "chart_updated": chart_updated,
+            "evidence_tags": [
+                tag for tag in (
+                    "source:apple-music-chart",
+                    f"country:{storefront}" if storefront else None,
+                    f"chart:{band}",
+                ) if tag
+            ],
+        })
+        candidates.append(candidate)
+    if rows and not candidates:
+        raise AutomationError("Apple Music chart schema drift: no song entries found.")
+    return candidates
+
+
 def _seed_source_candidates_from_listenbrainz(
     payload: Any,
     limit: int,
@@ -3689,6 +3821,8 @@ def _parse_seed_source_payload(
             payload = json.loads(text)
             if normalized_provider == "deezer-chart":
                 candidates = _seed_source_candidates_from_deezer_chart(payload, limit)
+            elif normalized_provider == "apple-music-chart":
+                candidates = _seed_source_candidates_from_apple_music_chart(payload, limit)
             elif normalized_provider == "listenbrainz":
                 candidates = _seed_source_candidates_from_listenbrainz(payload, limit)
             elif normalized_provider == "lastfm":

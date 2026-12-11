@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Apple Music most-played songs (DE, UK, US) as verified catalog sources from Apple's
+  public chart feed, no credentials needed. Candidates keep the Apple song ID, year,
+  genres and chart band and stay review-only. The hourly refresh job adds the three
+  sources when they are missing (#250).
 - Every round gets a Spotify playlist in its owner's account, kept in sync by a
   background sweep (`ROUND_PLAYLIST_AUTO_SYNC`, `ROUND_PLAYLIST_SYNC_INTERVAL`,
   `ROUND_PLAYLIST_SYNC_BATCH`). It has a neutral title (quiz words stripped,
