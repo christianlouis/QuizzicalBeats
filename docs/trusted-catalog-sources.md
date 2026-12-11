@@ -81,7 +81,7 @@ The Apple Music adapter reads Apple's public chart feed
 (`https://rss.marketingtools.apple.com/api/v2/<storefront>/music/most-played/100/songs.json`).
 Only URLs of that exact shape on Apple's feed hosts are refreshable. Each row keeps the Apple
 song ID (the candidate's stable identity), release year, genres, storefront and chart band
-(`chart:top10`, `chart:top40`, `chart:top100`) as evidence. Anything that is not a
+(`chart:top-10`, `chart:top-40`, `chart:top-100`) as evidence. Anything that is not a
 `feed.results` list of songs fails the run as schema drift; HTML responses are rejected.
 The hourly `catalog-sources refresh-due` job creates the DE, UK and US sources if they are
 missing, without touching existing rows, and reads them daily into the review queue.

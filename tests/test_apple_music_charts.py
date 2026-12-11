@@ -88,8 +88,8 @@ def test_parser_keeps_apple_identity_year_genres_and_chart_band():
     assert first["source_rank"] == 1
     assert first["needs_review"] is True
     assert "isrc_requires_resolution" in first["issues"]
-    assert first["evidence_tags"] == ["source:apple-music-chart", "country:de", "chart:top10"]
-    assert candidates[11]["evidence_tags"][-1] == "chart:top40"
+    assert first["evidence_tags"] == ["source:apple-music-chart", "country:de", "chart:top-10"]
+    assert candidates[11]["evidence_tags"][-1] == "chart:top-40"
 
 
 def test_parser_respects_limit_and_skips_rows_without_numeric_id():
@@ -175,3 +175,24 @@ def test_add_missing_default_sources_is_create_only_and_allowlisted(app):
         assert SeedSource.query.filter_by(name="Apple Music Top Songs UK").one().active is False
         # Providers outside the allowlist are never created here.
         assert SeedSource.query.filter_by(provider="billboard").count() == 0
+
+
+def test_signal_tags_use_storefront_country_and_rank_band(app):
+    from musicround.models import Song, db
+
+    with app.app_context():
+        source_id = automation.register_seed_source(
+            name="Apple Music Top Songs UK",
+            source_type="chart",
+            provider="apple-music-chart",
+            url=DE_FEED_URL.replace("/de/", "/gb/"),
+        )["seed_source"]["id"]
+        payload = automation._seed_source_candidates_from_apple_music_chart(
+            _feed([_row(42, "Song", "Artist", release="1985-05-01")], country="gb"), 10
+        )
+        source = db.session.get(automation.SeedSource, source_id)
+        automation.persist_seed_source_candidates(source, None, payload)
+        candidate = SeedSourceCandidate.query.filter_by(seed_source_id=source_id).one()
+        song = Song(title="Song", artist="Artist", year=1985)
+        tags = automation._candidate_signal_tags(candidate, song)
+    assert {"source:apple-music-chart", "country:gb", "chart:top-10", "decade:1980s"} <= set(tags)

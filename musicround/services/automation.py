@@ -3671,7 +3671,7 @@ def _seed_source_candidates_from_apple_music_chart(
             for genre in row.get("genres") or []
             if isinstance(genre, dict) and genre.get("name")
         ]
-        band = "top10" if row_number <= 10 else ("top40" if row_number <= 40 else "top100")
+        band = "top-10" if row_number <= 10 else ("top-40" if row_number <= 40 else "top-100")
         candidate.update({
             "apple_song_id": apple_id,
             "source_rank": row_number,
@@ -4424,6 +4424,9 @@ def _candidate_signal_tags(candidate: SeedSourceCandidate, song: Song) -> list[s
         "official-charts": "gb",
     }
     country = country_by_provider.get(candidate.seed_source.provider)
+    if candidate.seed_source.provider == "apple-music-chart":
+        storefront = str(_candidate_raw_metadata(candidate).get("storefront") or "").casefold()
+        country = storefront if re.fullmatch(r"[a-z]{2}", storefront) else None
     if country:
         tags.append(f"country:{country}")
     lastfm_tag = None
