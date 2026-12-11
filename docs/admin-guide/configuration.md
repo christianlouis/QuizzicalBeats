@@ -48,6 +48,15 @@ Last.fm provides genre information and tag data that's often missing from stream
 - **Benefits**: Improves genre-based round generation
 - **Obtain API Key**: [Last.fm API](https://www.last.fm/api/account/create)
 
+### setlist.fm
+
+setlist.fm supplies the optional "live staples" catalog source (songs an artist plays
+most in recent concerts):
+
+- **Configuration**: Set the `SETLISTFM_API_KEY` environment variable
+- **Usage**: Read by `setlistfm` catalog sources, one per artist MusicBrainz ID; candidates stay review-only
+- **Obtain API Key**: [setlist.fm API settings](https://www.setlist.fm/settings/api)
+
 ### Spotify
 
 Spotify provides comprehensive track metadata and audio features analysis:

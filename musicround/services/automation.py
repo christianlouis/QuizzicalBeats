@@ -45,6 +45,7 @@ from musicround.helpers.database_config import (
 from musicround.helpers.email_helper import send_email
 from musicround.helpers.import_helper import ImportHelper
 from musicround.helpers import lastfm_charts
+from musicround.helpers import setlistfm
 from musicround.helpers.metadata import get_deezer_track_metadata, normalize_deezer_rank
 from musicround.helpers.omdb import OmdbError, omdb_catalog_status, search_omdb_catalog
 from musicround.helpers.round_notifications import send_round_blocked_notification
@@ -261,7 +262,11 @@ DEFAULT_SEED_SOURCE_DEFINITIONS = [
         "url": "https://api.setlist.fm/docs/1.0/index.html",
         "cadence": "manual",
         "priority": 79,
-        "notes": "Research signal for live staples; requires an API key and recording resolution.",
+        "notes": (
+            "Research entry only. Live staples are read per artist: add a 'setlistfm' source "
+            "with https://api.setlist.fm/rest/1.0/artist/<mbid>/setlists?pages=3 and set "
+            "SETLISTFM_API_KEY."
+        ),
         "active": False,
     },
     {
@@ -381,6 +386,8 @@ def seed_source_capability(provider: str | None, url: str | None = None) -> dict
         return {"refreshable": False, "status": "query_only", "detail": "Available only through a specific catalog search"}
     if normalized == "lastfm":
         return _lastfm_capability(url)
+    if normalized == "setlistfm":
+        return _setlistfm_capability(url)
     return {"refreshable": False, "status": "unsupported", "detail": "No verified parser for the current source page"}
 
 
@@ -401,6 +408,28 @@ def _lastfm_capability(url: str | None) -> dict[str, Any]:
         "refreshable": True,
         "status": "verified",
         "detail": f"Official Last.fm API ({scope}), one cached call per read",
+    }
+
+
+def _setlistfm_capability(url: str | None) -> dict[str, Any]:
+    """Report whether a setlist.fm source names one artist and has an API key configured."""
+    try:
+        source = setlistfm.parse_setlistfm_source_url(url)
+    except setlistfm.SetlistfmError as exc:
+        return {"refreshable": False, "status": "unsupported", "detail": str(exc).rstrip(".")}
+    if not has_app_context() or not current_app.config.get("SETLISTFM_API_KEY"):
+        return {
+            "refreshable": False,
+            "status": "needs_credentials",
+            "detail": "Requires SETLISTFM_API_KEY before setlist.fm setlists can be read",
+        }
+    return {
+        "refreshable": True,
+        "status": "verified",
+        "detail": (
+            f"Official setlist.fm API (artist {source['artist_mbid']}), "
+            f"up to {source['pages']} cached page(s) per read"
+        ),
     }
 
 
@@ -3067,6 +3096,7 @@ def _seed_source_candidate_key(candidate: Mapping[str, Any]) -> str:
     """Build a stable source-local identity without trusting display text alone."""
     for name in (
         'isrc', 'spotify_id', 'deezer_id', 'apple_song_id', 'recording_mbid', 'omdb_track_id',
+        'setlistfm_song_key',
     ):
         value = str(candidate.get(name) or '').strip()
         if value:
@@ -3590,6 +3620,97 @@ def _lastfm_candidates(source: SeedSource, limit: int, timeout_seconds: float) -
     }
 
 
+def _seed_source_candidates_from_setlistfm(
+    payloads: Any,
+    limit: int,
+    artist_mbid: str | None = None,
+) -> list[dict[str, Any]]:
+    """Turn setlist.fm pages into review-only "live staple" candidates.
+
+    Songs are aggregated across setlists. The play count (number of setlists the song
+    appeared in) becomes the raw ``source_score``; ``popularity`` stays empty until a
+    Deezer resolution supplies the catalog's own 0-100 score. Covers keep the original
+    artist and are flagged ``setlist_cover``; medleys and snippets are flagged
+    ``setlist_medley`` and are never resolved, so they can never be approved.
+    """
+    try:
+        parsed = setlistfm.parse_setlists(payloads, artist_mbid=artist_mbid)
+    except setlistfm.SetlistfmError as exc:
+        raise AutomationError(f"setlist.fm {exc.kind}: {exc}") from exc
+    candidates = []
+    for row in parsed["rows"]:
+        if len(candidates) >= limit:
+            break
+        issues = ["recording_requires_resolution"]
+        if row["is_cover"]:
+            issues.append("setlist_cover")
+        if row["is_medley"]:
+            issues.append("setlist_medley")
+        if not row["artist_mbid"]:
+            issues.append("missing_artist_mbid")
+        candidate = _playlist_candidate(
+            row["rank"],
+            f"{row['artist']} - {row['title']}",
+            row["title"],
+            row["artist"],
+            issues=issues,
+        )
+        if not candidate:
+            continue
+        candidate.update({
+            "setlistfm_song_key": row["song_key"],
+            "source_rank": row["rank"],
+            "source_score": row["play_count"],
+            "popularity": None,
+            "setlist_count": row["play_count"],
+            "setlists_scanned": parsed["setlists_scanned"],
+            "last_played": row["last_played"],
+            "artist_mbid": row["artist_mbid"],
+            "setlist_performer": row["performer"] or None,
+            "setlist_performer_mbid": row["performer_mbid"],
+            "setlist_cover": row["is_cover"],
+            "setlist_medley": row["is_medley"],
+            "example_setlists": row["example_setlists"],
+            "countries": row["countries"],
+            "evidence_tags": ["source:setlist-fm", "live-staple"],
+            "resolution_state": "not_resolvable" if row["is_medley"] else "pending",
+        })
+        candidates.append(candidate)
+    return candidates
+
+
+def _setlistfm_result(candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "count": len(candidates),
+        "candidates": candidates,
+        "low_confidence_count": len(candidates),
+        "low_confidence": candidates,
+        "ready_for_import": False,
+        "hints": [
+            "setlist.fm play counts are a raw live-staple signal, not QB popularity.",
+            "Resolve each song to an exact Deezer recording before approval; "
+            "medleys and snippets cannot be approved.",
+        ],
+    }
+
+
+def _setlistfm_candidates(source: SeedSource, limit: int, timeout_seconds: float) -> dict[str, Any]:
+    """Read one artist's recent setlists through the official setlist.fm API."""
+    try:
+        config = setlistfm.parse_setlistfm_source_url(source.url)
+        payloads = setlistfm.fetch_artist_setlists(
+            current_app.config.get("SETLISTFM_API_KEY"),
+            config["artist_mbid"],
+            pages=config["pages"],
+            timeout_seconds=timeout_seconds,
+        )
+    except setlistfm.SetlistfmError as exc:
+        raise AutomationError(f"setlist.fm {exc.kind}: {exc}") from exc
+    return _setlistfm_result(
+        _seed_source_candidates_from_setlistfm(payloads, limit, config["artist_mbid"])
+    )
+
+
 def _parse_seed_source_payload(
     text: str,
     content_type: str | None,
@@ -3617,6 +3738,8 @@ def _parse_seed_source_payload(
                     "ready_for_import": False,
                     "hints": ["Last.fm listener counts are a raw source score, not QB popularity."],
                 }
+            elif normalized_provider == "setlistfm":
+                return _setlistfm_result(_seed_source_candidates_from_setlistfm(payload, limit))
             else:
                 candidates = _seed_source_candidates_from_json_payload(payload, limit)
         except json.JSONDecodeError:
@@ -3722,6 +3845,8 @@ def fetch_seed_source_candidates(
             parsed = _omdb_candidates(query or "", limit)
         elif source.provider == "lastfm" and not payload_text:
             parsed = _lastfm_candidates(source, limit, timeout_seconds)
+        elif source.provider == "setlistfm" and not payload_text:
+            parsed = _setlistfm_candidates(source, limit, timeout_seconds)
         else:
             if not payload_text:
                 if not source.url:
@@ -4046,18 +4171,71 @@ def _lastfm_row_matches(
 
 
 def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
-    """Resolve a Last.fm row to one Deezer recording without guessing.
+    """Resolve a Last.fm row to one Deezer recording without guessing."""
+    evidence = _candidate_raw_metadata(candidate)
+    return _resolve_mbid_text_candidate(
+        candidate,
+        evidence,
+        artist_mbid=evidence.get("lastfm_artist_mbid"),
+        label="Last.fm row",
+        resolution_key="lastfm_resolution",
+    )
+
+
+def _resolve_setlistfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
+    """Resolve a setlist.fm live staple to one Deezer studio recording without guessing.
+
+    Covers resolve against the original artist (``artist_mbid`` is the cover's MBID).
+    Medleys and snippets are refused outright: they name several songs or a
+    fragment, so no single recording may ever be approved for them.
+    """
+    evidence = _candidate_raw_metadata(candidate)
+    if evidence.get("setlist_medley") or setlistfm.is_medley(candidate.title or ""):
+        evidence["resolution_state"] = "not_resolvable"
+        evidence["setlistfm_resolution"] = {"state": "not_resolvable", "method": None}
+        candidate.raw_metadata = json.dumps(evidence, sort_keys=True, ensure_ascii=True)
+        candidate.needs_review = True
+        candidate.review_status = "pending"
+        db.session.commit()
+        raise AutomationError(
+            "setlist.fm medleys and snippets cannot be resolved to one recording; "
+            "reject this row or add the individual songs manually."
+        )
+    return _resolve_mbid_text_candidate(
+        candidate,
+        evidence,
+        artist_mbid=evidence.get("artist_mbid"),
+        label="setlist.fm song",
+        resolution_key="setlistfm_resolution",
+    )
+
+
+def _resolve_mbid_text_candidate(
+    candidate: SeedSourceCandidate,
+    evidence: dict[str, Any],
+    *,
+    artist_mbid: Any,
+    label: str,
+    resolution_key: str,
+) -> dict[str, Any]:
+    """Resolve an MBID-annotated title/artist row to one Deezer recording.
 
     Order: MusicBrainz recording MBID -> ISRC -> Deezer ISRC lookup; otherwise an
     exact Deezer title/artist search where artist aliases come only from
-    MusicBrainz and remaster suffixes are the only ignored title difference.
-    Unresolved candidates keep ``review_status='pending'`` and no provider ID, so
-    they cannot be approved.
+    MusicBrainz (via the artist MBID) and remaster suffixes are the only ignored
+    title difference. Unresolved candidates keep ``review_status='pending'`` and
+    no provider ID, so they cannot be approved.
+
+    Args:
+        candidate: The stored candidate.
+        evidence: The candidate's decoded ``raw_metadata``; updated in place.
+        artist_mbid: Source-supplied MusicBrainz artist ID used for aliases.
+        label: Human-readable row kind for the "stays pending" error.
+        resolution_key: Evidence key for the resolution trace.
     """
     deezer_client = current_app.config.get("deezer")
     if not deezer_client:
         raise AutomationError("Deezer candidate resolution is not configured.")
-    evidence = _candidate_raw_metadata(candidate)
     artist_names = [candidate.artist] if candidate.artist else []
     title_identities = {lastfm_charts.title_identity(candidate.title)}
     duration = candidate.duration_seconds
@@ -4072,7 +4250,7 @@ def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
         if recording["title"]:
             title_identities.add(lastfm_charts.title_identity(recording["title"]))
         duration = duration or recording["length_seconds"]
-    artist_mbid = lastfm_charts.valid_mbid(evidence.get("lastfm_artist_mbid"))
+    artist_mbid = lastfm_charts.valid_mbid(artist_mbid)
     if artist_mbid:
         aliases = lastfm_charts.musicbrainz_artist_aliases(artist_mbid)
         artist_names.extend(aliases)
@@ -4111,13 +4289,13 @@ def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
 
     if match is None:
         evidence["resolution_state"] = "unresolved"
-        evidence["lastfm_resolution"] = resolution
+        evidence[resolution_key] = resolution
         candidate.raw_metadata = json.dumps(evidence, sort_keys=True, ensure_ascii=True)
         candidate.needs_review = True
         candidate.review_status = "pending"
         db.session.commit()
         raise AutomationError(
-            "No exact Deezer recording was found for this Last.fm row; it stays pending."
+            f"No exact Deezer recording was found for this {label}; it stays pending."
         )
 
     album = match.get("album") if isinstance(match.get("album"), dict) else {}
@@ -4132,7 +4310,7 @@ def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
     resolution["state"] = "resolved"
     resolution["deezer_id"] = candidate.deezer_id
     evidence["resolution_state"] = "resolved"
-    evidence["lastfm_resolution"] = resolution
+    evidence[resolution_key] = resolution
     candidate.raw_metadata = json.dumps(evidence, sort_keys=True, ensure_ascii=True)
     return match
 
@@ -4140,7 +4318,7 @@ def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
 def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
     """Resolve one candidate to an exact Deezer recording.
 
-    Last.fm rows use the dedicated Last.fm resolver; every other provider uses
+    Last.fm and setlist.fm rows use the MBID-aware resolver; every other provider uses
     the generic Deezer lookup. Resolution evidence is stored on the candidate
     under ``deezer_resolution`` and the candidate always returns to pending
     review. A candidate that already carries a Spotify ID is returned unchanged.
@@ -4157,6 +4335,8 @@ def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
 
     if candidate.seed_source and candidate.seed_source.provider == "lastfm":
         deezer_match = _resolve_lastfm_candidate(candidate)
+    elif candidate.seed_source and candidate.seed_source.provider == "setlistfm":
+        deezer_match = _resolve_setlistfm_candidate(candidate)
     else:
         deezer_match = _resolve_candidate_with_deezer(candidate)
     raw_metadata = {}
@@ -4197,7 +4377,10 @@ def _candidate_song(candidate: SeedSourceCandidate) -> Song | None:
 
 def _candidate_signal_tags(candidate: SeedSourceCandidate, song: Song) -> list[str]:
     provider = re.sub(r"[^a-z0-9]+", "-", candidate.seed_source.provider.casefold()).strip("-")
+    provider = {"setlistfm": "setlist-fm"}.get(provider, provider)
     tags = [f"source:{provider}", f"signal:{candidate.seed_source.source_type}"]
+    if candidate.seed_source.provider == "setlistfm":
+        tags.append("live-staple")
     country_by_provider = {
         "ndr-airplay": "de",
         "official-charts": "gb",
@@ -4216,8 +4399,8 @@ def _candidate_signal_tags(candidate: SeedSourceCandidate, song: Song) -> list[s
             tags.append(f"lastfm-tag:{lastfm_tag}")
         if evidence.get("lastfm_listeners"):
             tags.append("signal:listeners")
-    # A rank inside a Last.fm tag chart is not a mainstream chart position.
-    if candidate.source_rank and not lastfm_tag:
+    # A rank inside a Last.fm tag chart or one artist's setlists is not a chart position.
+    if candidate.source_rank and not lastfm_tag and candidate.seed_source.provider != "setlistfm":
         if candidate.source_rank <= 10:
             tags.append("chart:top-10")
         if candidate.source_rank <= 40:

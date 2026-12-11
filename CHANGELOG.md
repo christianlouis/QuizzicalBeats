@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- setlist.fm "live staples" as a review-only catalog source (provider `setlistfm`,
+  one source per artist MBID, `SETLISTFM_API_KEY`). Reads up to five recent setlist
+  pages through the official API with throttling, caching and bounded retries,
+  aggregates play count, last played date, countries and example setlists per song,
+  keeps covers under the original artist and never lets medleys or snippets be
+  approved. Candidates resolve through MusicBrainz and an exact Deezer match. No
+  default sources are created (#252).
 - Apple Music most-played songs (DE, UK, US) as verified catalog sources from Apple's
   public chart feed, no credentials needed. Candidates keep the Apple song ID, year,
   genres and chart band and stay review-only. The hourly refresh job adds the three

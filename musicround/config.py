@@ -38,6 +38,7 @@ class Config:
     DEEPL_API_KEY = os.getenv("DEEPL_API_KEY")
     MEANINGCLOUD_API_KEY = os.getenv("MEANINGCLOUD_API_KEY")
     LASTFM_API_KEY = os.getenv("LASTFM_API_KEY")
+    SETLISTFM_API_KEY = os.getenv("SETLISTFM_API_KEY")
     ACRCLOUD_TOKEN = os.getenv("ACRCLOUD_TOKEN")
     ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
     OPENAI_URL = os.getenv("OPENAI_URL", "https://api.openai.com/v1")

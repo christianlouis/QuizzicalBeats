@@ -1,0 +1,43 @@
+{
+  "type": "setlists",
+  "itemsPerPage": 2,
+  "page": 1,
+  "total": 3,
+  "setlist": [
+    {
+      "id": "63a8b2f3",
+      "eventDate": "21-06-2026",
+      "artist": {"mbid": "67f66c07-6e61-4026-ade5-7e782fad3a5d", "name": "Foo Fighters"},
+      "venue": {"name": "Olympiastadion", "city": {"name": "Berlin", "country": {"code": "DE", "name": "Germany"}}},
+      "url": "https://www.setlist.fm/setlist/foo-fighters/2026/olympiastadion-berlin-germany-63a8b2f3.html",
+      "sets": {"set": [
+        {"song": [
+          {"name": "Intro", "tape": true},
+          {"name": "All My Life"},
+          {"name": "Everlong"},
+          {"name": "Under Pressure", "cover": {"mbid": "0383dadf-2a4e-4d10-a46a-e9e041da8eb3", "name": "Queen"}},
+          {"name": "Rope / Stacked Actors"},
+          {"name": ""}
+        ]},
+        {"encore": 1, "song": [
+          {"name": "Everlong", "info": "Acoustic reprise"},
+          {"name": "Enter Sandman", "info": "snippet", "cover": {"mbid": "65f4f0c5-ef9e-490c-aee3-909e7ae6b2ab", "name": "Metallica"}}
+        ]}
+      ]}
+    },
+    {
+      "id": "53a8b2f7",
+      "eventDate": "18-06-2026",
+      "artist": {"mbid": "67f66c07-6e61-4026-ade5-7e782fad3a5d", "name": "Foo Fighters"},
+      "venue": {"name": "Ernst-Happel-Stadion", "city": {"name": "Vienna", "country": {"code": "AT", "name": "Austria"}}},
+      "url": "https://www.setlist.fm/setlist/foo-fighters/2026/ernst-happel-stadion-vienna-austria-53a8b2f7.html",
+      "sets": {"set": [
+        {"song": [
+          {"name": "All My Life"},
+          {"name": "everlong"},
+          {"name": "Ace of Spades", "cover": {"name": "Motörhead"}}
+        ]}
+      ]}
+    }
+  ]
+}
