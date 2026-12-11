@@ -9,9 +9,9 @@ test. A candidate must have a stable Spotify or Deezer track ID before approval.
 | Source | Signal | Input | Stable identity | Adapter status |
 | --- | --- | --- | --- | --- |
 | [Spotify Top 10k snapshot](https://annas-archive.pk/blog/spotify/spotify-top-10k-songs-table.html) | broad popularity | HTML table | Spotify ID and ISRC | verified |
-| [Official Singles Chart](https://www.officialcharts.com/charts/singles-chart/) | UK chart | server-rendered HTML | title and artist, then offline resolution | verified |
+| [Official Singles Chart](https://www.officialcharts.com/charts/singles-chart/) | UK chart | server-rendered HTML | title and artist, then exact Deezer resolution | verified |
 | [Deezer Top Tracks](https://api.deezer.com/chart/0/tracks?limit=100) | global chart | JSON API | Deezer track ID; ISRC from track lookup | verified |
-| [NDR 2 playlist](https://www.ndr.de/ndr2/programm/ndr2-playlist,radioplaylist-ndr2-100.html) | German radio airplay | server-rendered HTML | title and artist, then offline resolution | verified |
+| [NDR 2 playlist](https://www.ndr.de/ndr2/programm/ndr2-playlist,radioplaylist-ndr2-100.html) | German radio airplay | server-rendered HTML | title and artist, then exact Deezer resolution | verified |
 | [ListenBrainz weekly recordings](https://api.listenbrainz.org/1/stats/sitewide/recordings?range=week&count=100) | open weekly listens | JSON API | MusicBrainz recording ID, then recording resolution | verified |
 | [Last.fm top tracks](https://www.last.fm/api/show/chart.getTopTracks) and [tag top tracks](https://www.last.fm/api/show/tag.getTopTracks) | listener interest, curated genre/decade tags | JSON API with `LASTFM_API_KEY` | Last.fm track MBID when present, then MusicBrainz ISRC or exact Deezer resolution | verified once a key is configured; paused by default |
 
@@ -19,7 +19,6 @@ test. A candidate must have a stable Spotify or Deezer track ID before approval.
 
 | Service | Use | Constraint |
 | --- | --- | --- |
-| Internal Spotify archive | exact ISRC, Spotify ID, and conservative title/artist matching | metadata snapshot, read-only |
 | [Deezer track API](https://api.deezer.com/track/3135556) | Deezer ID to ISRC and current preview metadata | bounded provider calls |
 | [MusicBrainz recordings](https://musicbrainz.org/doc/MusicBrainz_API/Search) | recording identity and ISRC lookup | meaningful User-Agent and at most one call per second |
 
@@ -55,7 +54,7 @@ web service at `https://ws.audioscrobbler.com/2.0/`; it never scrapes last.fm pa
   `rate_limited`, `unavailable`, `invalid_source`, or `schema_drift`.
 - **Scores.** Listener counts are stored as the raw `source_score`; play count,
   Last.fm URL, artist MBID, chart kind, and tag go into the candidate evidence.
-  `popularity` stays empty until Deezer (or the offline Spotify archive) supplies the
+  `popularity` stays empty until Deezer supplies the
   catalog's own 0-100 score; a Last.fm number never overwrites it. `tag.getTopTracks`
   does not return listener counts, so tag candidates carry rank and tag only.
 - **Resolution.** "Find exact track" first looks up the Last.fm recording MBID on

@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   planned quiz deliverables no longer wait for approval; the package quality
   check (missing previews/MP3, song count, PDF) is the only gate. The
   `update_round_review_status` MCP tool and `/rounds/<id>/review` route are gone.
+- The offline Spotify metadata archive integration (the archive was taken out of
+  production on 2026-12-10). Gone: the `musicround.spotify_archive_catalog`
+  service and its client helper, the `SPOTIFY_ARCHIVE_*` settings, the
+  `/api/songs/archive-search` route and its song-library search panel, and the
+  `backfill_songs_from_spotify_archive` and
+  `backfill_song_audio_features_from_spotify_archive` MCP tools. Catalog
+  candidate resolution is Deezer-only, and `run.py catalog backfill-isrc` runs
+  only the Deezer ISRC/metadata stage (the Spotify ISRC and audio-feature stages
+  are gone). Stored song data and columns are unchanged.
 
 ### Security
 - Spotify, Google, Authentik, and Dropbox OAuth access/refresh tokens are now

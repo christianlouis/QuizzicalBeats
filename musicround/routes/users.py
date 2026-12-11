@@ -1874,7 +1874,7 @@ def review_seed_candidate(candidate_id):
 @login_required
 @admin_required
 def resolve_seed_candidate(candidate_id):
-    """Resolve a candidate against the read-only offline Spotify archive."""
+    """Resolve a candidate to an exact Deezer recording."""
     from musicround.services import automation
 
     try:
@@ -1883,11 +1883,11 @@ def resolve_seed_candidate(candidate_id):
         flash(str(exc), 'warning')
     except Exception:  # pylint: disable=broad-except
         current_app.logger.exception('Catalog candidate resolution failed for %s', candidate_id)
-        flash('The offline Spotify candidate lookup failed.', 'danger')
+        flash('The Deezer candidate lookup failed.', 'danger')
     else:
         candidate = result['candidate']
         flash(
-            f"Resolved {candidate['artist']} - {candidate['title']} to an offline Spotify record. "
+            f"Resolved {candidate['artist']} - {candidate['title']} to a Deezer record. "
             'Review is still required.',
             'success',
         )

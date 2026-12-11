@@ -392,7 +392,7 @@ def main():
     )
     backfill_isrc_parser = catalog_subparsers.add_parser(
         'backfill-isrc',
-        help='Backfill catalog with provider identifiers (ISRCs) and offline Spotify lookups',
+        help='Backfill missing catalog ISRCs and metadata from Deezer',
     )
     backfill_isrc_parser.add_argument(
         '--dry-run',
@@ -403,7 +403,7 @@ def main():
         '--limit',
         type=int,
         default=None,
-        help='Maximum number of records to process per stage.',
+        help='Maximum number of records to process.',
     )
     backfill_isrc_parser.add_argument(
         '--chunk-size',
@@ -892,12 +892,6 @@ def main():
                     print("\nStage A (Deezer metadata):")
                     print(f"  Processed: {result['stage_a']['processed']}")
                     print(f"  Updated: {result['stage_a']['updated']}")
-                    print("\nStage B (Spotify ISRC true-up):")
-                    print(f"  Processed: {result['stage_b']['processed']}")
-                    print(f"  Updated: {result['stage_b']['updated']}")
-                    print("\nStage C (Spotify features):")
-                    print(f"  Processed: {result['stage_c']['processed']}")
-                    print(f"  Updated: {result['stage_c']['updated']}")
                     print("\nCoverage After:")
                     for k, v in result["coverage_after"].items():
                         print(f"  {k}: {v}")

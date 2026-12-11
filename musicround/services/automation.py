@@ -46,13 +46,6 @@ from musicround.helpers.import_helper import ImportHelper
 from musicround.helpers import lastfm_charts
 from musicround.helpers.metadata import get_deezer_track_metadata, normalize_deezer_rank
 from musicround.helpers.omdb import OmdbError, omdb_catalog_status, search_omdb_catalog
-from musicround.helpers.spotify_archive import (
-    SpotifyArchiveError,
-    bulk_lookup_spotify_archive_audio_features,
-    bulk_lookup_spotify_archive_isrcs,
-    lookup_spotify_archive_isrcs,
-    search_spotify_archive_catalog,
-)
 from musicround.helpers.round_notifications import send_round_blocked_notification
 from musicround.helpers.paths import app_data_path
 from musicround.helpers.audio_store import restore_data_audio
@@ -806,217 +799,6 @@ def _song_metadata_sources(song: Song) -> set[str]:
         source.strip()
         for source in (song.metadata_sources or "").split(",")
         if source.strip()
-    }
-
-
-def _archive_additional_data(song: Song, metadata: dict[str, Any]) -> str:
-    """Record snapshot-only fields without replacing fresher provider metadata."""
-    try:
-        payload = json.loads(song.additional_data or "{}")
-    except (TypeError, ValueError):
-        payload = {}
-    payload["spotify_archive_2025_07"] = {
-        "spotify_id": metadata.get("spotify_id"),
-        "popularity": metadata.get("popularity"),
-        "isrc": metadata.get("isrc"),
-    }
-    return json.dumps(payload, sort_keys=True)
-
-
-def _apply_archive_metadata(song: Song, metadata: dict[str, Any]) -> list[str]:
-    """Fill missing stable fields from an exact ISRC archive match."""
-    changed: list[str] = []
-    for field_name in ("album_name", "year", "duration_ms", "spotify_cover_url", "cover_url"):
-        source_field = "cover_url" if field_name in {"spotify_cover_url", "cover_url"} else field_name
-        value = metadata.get(source_field)
-        if value in (None, "") or getattr(song, field_name) not in (None, ""):
-            continue
-        if field_name in {"year", "duration_ms"}:
-            try:
-                value = int(value)
-            except (TypeError, ValueError):
-                continue
-        setattr(song, field_name, value)
-        changed.append(field_name)
-    spotify_id = metadata.get("spotify_id")
-    if spotify_id and not song.spotify_id:
-        conflict = Song.query.filter(Song.spotify_id == spotify_id, Song.id != song.id).first()
-        if not conflict:
-            song.spotify_id = spotify_id
-            changed.append("spotify_id")
-    if song.popularity is None or not 0 <= song.popularity <= 100:
-        popularity = metadata.get("popularity")
-        if popularity is not None:
-            song.popularity = int(popularity)
-            changed.append("popularity")
-    additional_data = _archive_additional_data(song, metadata)
-    if song.additional_data != additional_data:
-        song.additional_data = additional_data
-        changed.append("additional_data")
-    sources = _song_metadata_sources(song)
-    sources.add("spotify_archive_2025_07")
-    source_text = ",".join(sorted(sources))
-    if song.metadata_sources != source_text:
-        song.metadata_sources = source_text
-        changed.append("metadata_sources")
-    return changed
-
-
-def backfill_songs_from_spotify_archive(
-    batch_size: int = 50,
-    dry_run: bool = True,
-    limit: int | None = None,
-    song_ids: list[int] | None = None,
-) -> dict[str, Any]:
-    """Backfill QB metadata from exact ISRC matches in the offline archive.
-
-    An explicit ``song_ids`` list uses bounded identifier lookups. This lets
-    provider enrichment pipeline each completed batch without repeatedly
-    scanning the complete disk-backed Spotify archive.
-    """
-    if not 1 <= batch_size <= 500:
-        raise AutomationError("batch_size must be between 1 and 500.")
-    if limit is not None and not 1 <= limit <= 50000:
-        raise AutomationError("limit must be between 1 and 50000.")
-    query = Song.query.filter(Song.isrc.isnot(None), db.func.trim(Song.isrc) != "").order_by(Song.id)
-    if song_ids is not None:
-        try:
-            clean_song_ids = [int(song_id) for song_id in song_ids]
-        except (TypeError, ValueError):
-            raise AutomationError("song_ids must contain integer IDs.") from None
-        query = query.filter(Song.id.in_(clean_song_ids))
-    if limit is not None:
-        query = query.limit(limit)
-    songs = query.all()
-    processed = matched = updated = 0
-    examples: list[dict[str, Any]] = []
-    try:
-        isrcs = [song.isrc for song in songs]
-        if song_ids is None:
-            results = []
-            for start in range(0, len(isrcs), 10_000):
-                results.extend(
-                    bulk_lookup_spotify_archive_isrcs(current_app, isrcs[start:start + 10_000])["results"]
-                )
-        else:
-            results = []
-            for start in range(0, len(isrcs), 500):
-                results.extend(
-                    lookup_spotify_archive_isrcs(current_app, isrcs[start:start + 500])["results"]
-                )
-    except SpotifyArchiveError as exc:
-        raise AutomationError(str(exc)) from exc
-    matches = {str(item.get("isrc") or "").upper(): item for item in results}
-    for start in range(0, len(songs), batch_size):
-        batch = songs[start:start + batch_size]
-        for song in batch:
-            processed += 1
-            metadata = matches.get(str(song.isrc).upper())
-            if not metadata:
-                continue
-            matched += 1
-            changed = _apply_archive_metadata(song, metadata) if not dry_run else []
-            if changed:
-                updated += 1
-            if len(examples) < 100:
-                examples.append({"song": _song_summary(song), "matched": True, "changed_fields": changed})
-        if not dry_run:
-            db.session.commit()
-    return {"dry_run": dry_run, "processed_count": processed, "matched_count": matched, "updated_count": updated, "examples": examples}
-
-
-_ARCHIVE_AUDIO_FEATURE_FIELDS = (
-    "duration_ms", "time_signature", "tempo", "key", "mode", "danceability", "energy",
-    "loudness", "speechiness", "acousticness", "instrumentalness", "liveness", "valence",
-)
-
-
-def _archive_audio_additional_data(song: Song, metadata: dict[str, Any]) -> str:
-    """Record the offline feature snapshot without replacing unrelated provenance."""
-    try:
-        payload = json.loads(song.additional_data or "{}")
-    except (TypeError, ValueError):
-        payload = {}
-    payload["spotify_archive_2025_07_audio_features"] = {
-        "spotify_id": metadata.get("spotify_id"),
-        "snapshot": "spotify_archive_2025_07",
-    }
-    return json.dumps(payload, sort_keys=True)
-
-
-def _apply_archive_audio_features(song: Song, metadata: dict[str, Any]) -> list[str]:
-    """Fill only missing QB audio fields from an exact Spotify-ID match."""
-    changed: list[str] = []
-    for field_name in _ARCHIVE_AUDIO_FEATURE_FIELDS:
-        value = metadata.get(field_name)
-        if value is None or getattr(song, field_name) is not None:
-            continue
-        setattr(song, field_name, value)
-        changed.append(field_name)
-    if not changed:
-        return changed
-    additional_data = _archive_audio_additional_data(song, metadata)
-    if song.additional_data != additional_data:
-        song.additional_data = additional_data
-        changed.append("additional_data")
-    sources = _song_metadata_sources(song)
-    sources.add("spotify_archive_2025_07_audio_features")
-    source_text = ",".join(sorted(sources))
-    if song.metadata_sources != source_text:
-        song.metadata_sources = source_text
-        changed.append("metadata_sources")
-    return changed
-
-
-def backfill_song_audio_features_from_spotify_archive(
-    batch_size: int = 50,
-    dry_run: bool = True,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    """Fill missing QB audio fields from exact Spotify IDs in the offline snapshot."""
-    if not 1 <= batch_size <= 500:
-        raise AutomationError("batch_size must be between 1 and 500.")
-    if limit is not None and not 1 <= limit <= 50_000:
-        raise AutomationError("limit must be between 1 and 50000.")
-    missing_features = or_(*(getattr(Song, field_name).is_(None) for field_name in _ARCHIVE_AUDIO_FEATURE_FIELDS))
-    query = Song.query.filter(
-        Song.spotify_id.isnot(None),
-        db.func.trim(Song.spotify_id) != "",
-        missing_features,
-    ).order_by(Song.id)
-    if limit is not None:
-        query = query.limit(limit)
-    songs = query.all()
-    processed = matched = updated = 0
-    examples: list[dict[str, Any]] = []
-    try:
-        response = bulk_lookup_spotify_archive_audio_features(
-            current_app, [song.spotify_id for song in songs]
-        )
-    except SpotifyArchiveError as exc:
-        raise AutomationError(str(exc)) from exc
-    matches = {str(item.get("spotify_id") or ""): item for item in response["results"]}
-    for start in range(0, len(songs), batch_size):
-        batch = songs[start:start + batch_size]
-        for song in batch:
-            processed += 1
-            metadata = matches.get(str(song.spotify_id))
-            if not metadata:
-                continue
-            matched += 1
-            changed = _apply_archive_audio_features(song, metadata) if not dry_run else []
-            if changed:
-                updated += 1
-            if len(examples) < 100:
-                examples.append({"song": _song_summary(song), "matched": True, "changed_fields": changed})
-        if not dry_run:
-            db.session.commit()
-    return {
-        "dry_run": dry_run,
-        "processed_count": processed,
-        "matched_count": matched,
-        "updated_count": updated,
-        "examples": examples,
     }
 
 
@@ -4203,7 +3985,17 @@ def _resolve_lastfm_candidate(candidate: SeedSourceCandidate) -> dict[str, Any]:
 
 
 def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
-    """Resolve one candidate through Deezer, then exact offline Spotify ISRC lookup."""
+    """Resolve one candidate to an exact Deezer recording.
+
+    Last.fm rows use the dedicated Last.fm resolver; every other provider uses
+    the generic Deezer lookup. Resolution evidence is stored on the candidate
+    under ``deezer_resolution`` and the candidate always returns to pending
+    review. A candidate that already carries a Spotify ID is returned unchanged.
+
+    Returns:
+        Dictionary with ``resolved``, ``spotify_match`` (whether the candidate
+        has a Spotify ID) and the ``candidate`` summary.
+    """
     candidate = db.session.get(SeedSourceCandidate, candidate_id)
     if not candidate:
         raise AutomationError(f"Seed source candidate {candidate_id} was not found.")
@@ -4214,43 +4006,12 @@ def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
         deezer_match = _resolve_lastfm_candidate(candidate)
     else:
         deezer_match = _resolve_candidate_with_deezer(candidate)
-    archive = {"results": [], "snapshot": None, "query_mode": None}
-    if candidate.isrc:
-        try:
-            archive = search_spotify_archive_catalog(current_app, candidate.isrc, limit=50)
-        except SpotifyArchiveError as exc:
-            current_app.logger.info("Offline Spotify resolution unavailable for candidate %s: %s", candidate.id, exc)
-    spotify_matches = [
-        row for row in archive.get("results", [])
-        if str(row.get("isrc") or "").strip().upper() == candidate.isrc
-        and row.get("spotify_id")
-    ]
-    if spotify_matches:
-        match = max(
-            spotify_matches,
-            key=lambda row: (int(row.get("popularity") or 0), str(row.get("spotify_id"))),
-        )
-        candidate.spotify_id = str(match["spotify_id"])
-        candidate.album_name = str(match.get("album_name") or "").strip() or candidate.album_name
-        candidate.year = match.get("year") or candidate.year
-        duration_ms = match.get("duration_ms")
-        if duration_ms is not None:
-            candidate.duration_seconds = max(0, round(int(duration_ms) / 1000))
-        popularity = match.get("popularity")
-        if popularity is not None:
-            candidate.popularity = max(0, min(100, int(popularity)))
     raw_metadata = {}
     if candidate.raw_metadata:
         try:
             raw_metadata = json.loads(candidate.raw_metadata)
         except (TypeError, ValueError):
             raw_metadata = {}
-    raw_metadata["offline_spotify_resolution"] = {
-        "snapshot": archive.get("snapshot"),
-        "query_mode": archive.get("query_mode"),
-        "spotify_id": candidate.spotify_id,
-        "isrc": candidate.isrc,
-    }
     raw_metadata["deezer_resolution"] = {
         "deezer_id": candidate.deezer_id,
         "isrc": candidate.isrc,
@@ -4263,7 +4024,6 @@ def resolve_seed_source_candidate(candidate_id: int) -> dict[str, Any]:
     db.session.commit()
     return {
         "resolved": True,
-        "snapshot": archive.get("snapshot"),
         "spotify_match": bool(candidate.spotify_id),
         "candidate": _seed_source_candidate_summary(candidate),
     }
