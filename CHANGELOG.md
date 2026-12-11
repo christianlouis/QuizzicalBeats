@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Curated evergreen artists for setlist.fm: the hourly refresh job creates weekly
+  setlist.fm sources (create-only) for Rolling Stone's "100 Greatest Artists" and the
+  first 100 acts of Wikipedia's best-selling artists list
+  (`musicround/helpers/setlistfm_artists.py`). Artist MBIDs are looked up on MusicBrainz
+  by exact name, type and country; ambiguous names get no source. Runs once a week,
+  at most 60 lookups per run.
 - setlist.fm "live staples" as a review-only catalog source (provider `setlistfm`,
   one source per artist MBID, `SETLISTFM_API_KEY`). Reads up to five recent setlist
   pages through the official API with throttling, caching and bounded retries,

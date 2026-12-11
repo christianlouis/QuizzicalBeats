@@ -3054,6 +3054,100 @@ def add_missing_default_seed_sources(
     return {"created_count": len(created), "sources": created}
 
 
+SETLISTFM_CURATED_SETTING = "setlistfm_curated_artists_synced_at"
+SETLISTFM_CURATED_INTERVAL = timedelta(days=7)
+SETLISTFM_CURATED_LOOKUPS_PER_RUN = 60
+SETLISTFM_CURATED_PAGES = 3
+SETLISTFM_CURATED_PRIORITY = 70
+
+
+def sync_setlistfm_curated_artist_sources(
+    now: datetime | None = None,
+    max_lookups: int = SETLISTFM_CURATED_LOOKUPS_PER_RUN,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Create weekly setlist.fm sources for the curated evergreen artist list (create-only).
+
+    The list lives in :mod:`musicround.helpers.setlistfm_artists`. Each artist without a
+    source is looked up on MusicBrainz (exact name, narrowed by type and country); only
+    an unambiguous match gets a source. Existing sources, including ones an operator
+    paused or edited, are never touched. At most ``max_lookups`` MusicBrainz calls run
+    per invocation (MusicBrainz allows one per second); the weekly timestamp is only set
+    once every artist was tried, so a large list finishes over a few hourly runs.
+    """
+    from musicround.helpers.setlistfm_artists import curated_artists
+
+    current_time = now or datetime.utcnow()
+    if not current_app.config.get("SETLISTFM_API_KEY"):
+        return {"status": "skipped", "reason": "SETLISTFM_API_KEY is not configured",
+                "created_count": 0}
+    if not force:
+        last = SystemSetting.get(SETLISTFM_CURATED_SETTING)
+        try:
+            last_time = datetime.fromisoformat(last) if last else None
+        except ValueError:
+            last_time = None
+        if last_time and current_time - last_time < SETLISTFM_CURATED_INTERVAL:
+            return {"status": "skipped", "reason": "not_due", "created_count": 0}
+
+    existing_names = {
+        name for (name,) in db.session.query(SeedSource.name).filter(
+            SeedSource.provider == "setlistfm"
+        )
+    }
+    existing_urls = {
+        url for (url,) in db.session.query(SeedSource.url).filter(
+            SeedSource.provider == "setlistfm"
+        )
+    }
+    created, unresolved = [], []
+    lookups = 0
+    complete = True
+    for artist in curated_artists():
+        name = f"setlist.fm live staples: {artist['name']}"
+        if name in existing_names:
+            continue
+        if lookups >= max_lookups:
+            complete = False
+            break
+        lookups += 1
+        mbid = lastfm_charts.musicbrainz_find_artist(
+            str(artist["name"]), artist_type=artist["type"], country=artist["country"]
+        )
+        if not mbid:
+            unresolved.append(artist["name"])
+            continue
+        url = (
+            f"https://api.setlist.fm/rest/1.0/artist/{mbid}/setlists"
+            f"?pages={SETLISTFM_CURATED_PAGES}"
+        )
+        if url in existing_urls:
+            continue
+        register_seed_source(
+            name=name,
+            source_type="setlist",
+            provider="setlistfm",
+            url=url,
+            cadence="weekly",
+            priority=SETLISTFM_CURATED_PRIORITY,
+            active=True,
+            notes=f"Curated evergreen artist list ({artist['lists']}).",
+        )
+        existing_names.add(name)
+        existing_urls.add(url)
+        created.append(artist["name"])
+    if complete:
+        SystemSetting.set(SETLISTFM_CURATED_SETTING, current_time.isoformat())
+    db.session.commit()
+    return {
+        "status": "synced" if complete else "partial",
+        "lookups": lookups,
+        "created_count": len(created),
+        "created": created,
+        "unresolved": unresolved,
+    }
+
+
 def record_seed_source_run(
     seed_source_id: int,
     status: str,

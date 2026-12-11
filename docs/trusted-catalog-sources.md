@@ -86,6 +86,14 @@ API at `https://api.setlist.fm/rest/1.0/`; it never scrapes setlist.fm pages.
   and `pages` is capped at 5 (default 3, 20 setlists per page). A URL that carries an
   API key is rejected; the key comes from `SETLISTFM_API_KEY` and is sent only in the
   `x-api-key` header, never stored in candidates, runs, or logs.
+- **Curated artists.** The editorial artist list in
+  `musicround/helpers/setlistfm_artists.py` (Rolling Stone's "100 Greatest Artists" plus
+  the first 100 of Wikipedia's best-selling artists, merged) seeds the sources. The
+  hourly `catalog-sources refresh-due` job runs `sync_setlistfm_curated_artist_sources`
+  once a week: each artist without a source is looked up on MusicBrainz (exact name or
+  alias, score ≥ 90, narrowed by type and country; ties are skipped) and gets a weekly
+  source with priority 70. It is create-only, so paused or edited sources stay as they
+  are. To add or drop artists, edit the list; to stop one, pause its source.
 - **Limits.** At most `pages` calls per read (fewer when the artist has fewer setlists),
   at least 0.6 seconds between calls per process, an in-process cache of six hours per
   page, and at most three attempts with exponential backoff (2 s, 4 s) for HTTP 429 and
