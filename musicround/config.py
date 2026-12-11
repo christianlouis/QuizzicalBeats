@@ -169,6 +169,8 @@ class Config:
     MUSIC_API_TOKEN = os.getenv("MUSIC_API_TOKEN")
     MCP_BEARER_TOKEN = os.getenv("MCP_BEARER_TOKEN")
     MUSIC_API_AUDIO_TOKEN = os.getenv("MUSIC_API_AUDIO_TOKEN")
+    # Read-only metadata token (songs:read only), e.g. for Quizarium's catalog sync.
+    MUSIC_API_READ_TOKEN = os.getenv("MUSIC_API_READ_TOKEN")
     # Explicit scoped tokens, comma-separated "name|token|scope+scope" entries,
     # e.g. "quizarium|<secret>|songs:read+rounds:write". Scopes: songs:read,
     # rounds:write, audio:read. See docs/developer-guide/music-api-v1.md.
