@@ -55,6 +55,7 @@ Configure tokens with environment variables:
 | `MUSIC_API_TOKEN` | `songs:read`, `rounds:write` |
 | `MCP_BEARER_TOKEN` | `songs:read`, `rounds:write`, only while `MUSIC_API_TOKEN` is unset (lets one secret serve MCP and REST during migration) |
 | `MUSIC_API_AUDIO_TOKEN` | `songs:read`, `audio:read` |
+| `MUSIC_API_READ_TOKEN` | `songs:read` only (single field, no `name\|token\|scope` syntax; production uses it for Quizarium's catalog sync) |
 
 Recommended for Quizarium: a dedicated `MUSIC_API_TOKENS` entry with only
 `songs:read` (add `rounds:write` only if it builds rounds here). Never hand

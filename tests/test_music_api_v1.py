@@ -38,6 +38,7 @@ def api_config(app):
     api_v1._AUTH_FAILURES.clear()
     api_v1._REQUESTS.clear()
     app.config.update(MUSIC_API_TOKEN=TOKEN, MUSIC_API_AUDIO_TOKEN=None, MCP_BEARER_TOKEN=None,
+                      MUSIC_API_READ_TOKEN=None,
                       MUSIC_API_TOKENS=None, MUSIC_API_RATE_LIMIT_PER_MINUTE=120)
     yield
     api_v1._AUTH_FAILURES.clear()
@@ -316,3 +317,17 @@ def test_requests_are_rate_limited_per_principal(client, app, catalog):
     assert limited.status_code == 429
     assert limited.headers['Retry-After'] == '60'
     assert_contract(limited.json, 'Error')
+
+
+def test_read_token_reads_catalog_but_cannot_write_or_fetch_audio(client, app, catalog):
+    app.config['MUSIC_API_READ_TOKEN'] = 'read-only-secret'
+    headers = {'Authorization': 'Bearer read-only-secret'}
+    assert client.get('/api/v1/catalog?scope=sent_rounds', headers=headers).status_code == 200
+    denied = client.post('/api/v1/rounds', headers=headers, json={'count': 1})
+    assert denied.status_code == 403
+    assert denied.json['error']['code'] == 'insufficient_scope'
+    rnd = catalog['sent']
+    _write_mp3(app, rnd.id)
+    app.config['MUSIC_API_AUDIO_TOKEN'] = AUDIO_TOKEN
+    audio = client.get(f'/api/v1/rounds/{rnd.id}/audio', headers=headers)
+    assert audio.status_code == 403
