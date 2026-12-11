@@ -398,13 +398,6 @@ def _candidate(**overrides):
     return candidate
 
 
-def _no_spotify_archive():
-    return patch(
-        "musicround.services.automation.search_spotify_archive_catalog",
-        return_value={"results": [], "snapshot": None, "query_mode": None},
-    )
-
-
 class TestResolution:
     def test_mbid_resolves_through_musicbrainz_isrc_and_keeps_raw_score(self, app):
         with app.app_context():
@@ -434,7 +427,7 @@ class TestResolution:
                 },
             ), patch.object(
                 lastfm_charts, "musicbrainz_artist_aliases", return_value=[]
-            ), _no_spotify_archive():
+            ):
                 result = automation.resolve_seed_source_candidate(candidate.id)
 
             resolved = result["candidate"]
@@ -480,7 +473,7 @@ class TestResolution:
             app.config["deezer"] = deezer
             with patch.object(
                 lastfm_charts, "musicbrainz_artist_aliases", return_value=["P!nk", "Pink"]
-            ) as aliases, _no_spotify_archive():
+            ) as aliases:
                 result = automation.resolve_seed_source_candidate(candidate.id)
 
             aliases.assert_called_once_with("f4d5cc07-3bc9-4836-9b15-88a08359bc63")
@@ -562,7 +555,7 @@ class TestResolution:
             )
             with patch.object(
                 lastfm_charts, "musicbrainz_recording", return_value=None
-            ), _no_spotify_archive():
+            ):
                 result = automation.resolve_seed_source_candidate(candidate.id)
             assert result["candidate"]["deezer_id"] == "5"
             evidence = json.loads(db.session.get(SeedSourceCandidate, candidate.id).raw_metadata)

@@ -3895,7 +3895,7 @@ class TestAgentPlanningAutomation:
             for field, value in expected.items():
                 assert result["candidates"][0][field] == value
 
-    def test_resolve_candidate_requires_one_exact_offline_spotify_match(self, app):
+    def test_resolve_candidate_uses_exact_deezer_match_only(self, app):
         with app.app_context():
             source = SeedSource(name="Resolve chart", source_type="chart", provider="official-charts")
             db.session.add(source)
@@ -3927,29 +3927,23 @@ class TestAgentPlanningAutomation:
                     raise AssertionError("Detailed lookup is not needed when ISRC is present")
 
             app.config["deezer"] = FakeDeezer()
-            with patch(
-                "musicround.services.automation.search_spotify_archive_catalog",
-                return_value={
-                    "snapshot": "spotify_archive_2025_07",
-                    "query_mode": "text",
-                    "results": [{
-                        "spotify_id": "spotify-track",
-                        "isrc": "USABC2600001",
-                        "title": "Dai Dai",
-                        "artists": "Shakira",
-                        "album_name": "Dai Dai",
-                        "year": 2026,
-                        "duration_ms": 223000,
-                        "popularity": 110,
-                    }],
-                },
-            ):
-                result = automation.resolve_seed_source_candidate(candidate.id)
+            result = automation.resolve_seed_source_candidate(candidate.id)
 
-            assert result["candidate"]["spotify_id"] == "spotify-track"
+            assert result["resolved"] is True
+            assert result["spotify_match"] is False
+            assert "snapshot" not in result
+            assert result["candidate"]["deezer_id"] == "401"
+            assert result["candidate"]["spotify_id"] is None
             assert result["candidate"]["isrc"] == "USABC2600001"
-            assert result["candidate"]["popularity"] == 100
+            assert result["candidate"]["popularity"] == automation.normalize_deezer_rank(990000)
             assert result["candidate"]["review_status"] == "pending"
+            evidence = json.loads(db.session.get(SeedSourceCandidate, candidate.id).raw_metadata)
+            assert evidence["deezer_resolution"] == {
+                "deezer_id": "401",
+                "isrc": "USABC2600001",
+                "rank": 990000,
+            }
+            assert "offline_spotify_resolution" not in evidence
 
     def test_import_candidate_tags_existing_song_with_reviewed_source_evidence(self, app):
         with app.app_context():
