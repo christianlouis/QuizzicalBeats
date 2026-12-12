@@ -122,3 +122,15 @@ def test_register_link_hidden_when_signups_are_closed(app, client):
         SystemSetting.set('allow_signups', 'true')
     html = client.get('/users/login').get_data(as_text=True)
     assert '/users/register' in html
+
+
+def test_login_page_survives_failing_signup_lookup(app, client, monkeypatch):
+    """A broken settings lookup hides the Register link instead of breaking the page."""
+    def _boom():
+        raise RuntimeError('settings table unavailable')
+
+    monkeypatch.setattr('musicround.helpers.auth_helpers.signups_allowed', _boom)
+    response = client.get('/users/login')
+
+    assert response.status_code == 200
+    assert '/users/register' not in response.get_data(as_text=True)
