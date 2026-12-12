@@ -783,6 +783,13 @@ def main():
                 )
                 result['defaults_added_count'] = added['created_count']
                 result['setlistfm_artists'] = top_artists
+                # Hundreds of "not_due" entries hid the failures in the job log;
+                # keep only per-reason counts of skipped sources.
+                skipped_counts = {}
+                for item in result.pop('skipped', []):
+                    reason = item.get('reason', 'unknown')
+                    skipped_counts[reason] = skipped_counts.get(reason, 0) + 1
+                result['skipped_counts'] = skipped_counts
                 if args.json_output:
                     print(json.dumps(result, indent=2, sort_keys=True))
                 # Failures and the summary go last, so they stay in view when a
