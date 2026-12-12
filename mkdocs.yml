@@ -58,6 +58,7 @@ nav:
     - User Management: admin-guide/user-management.md
   - Developer Guide:
     - Architecture: developer-guide/architecture.md
+    - UX Principles (shared, German): ux-principles.md
     - API Reference: developer-guide/api-reference.md
     - Music API v1 (stable): developer-guide/music-api-v1.md
     - MCP Interface: developer-guide/mcp.md

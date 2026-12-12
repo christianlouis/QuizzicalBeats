@@ -88,158 +88,125 @@
                 display: none;
             }
 
-            .nav-dropdown:hover .nav-dropdown-menu,
             .nav-dropdown.is-open .nav-dropdown-menu {
                 display: flex;
+            }
+
+            /* Hover opens menus only where a real pointer exists; on touch
+               screens a "sticky" hover would leave menus open by accident. */
+            @media (hover: hover) and (min-width: 768px) {
+                .nav-dropdown:hover .nav-dropdown-menu {
+                    display: flex;
+                }
             }
         }
     </style>
     {% block head %}{% endblock %}
 </head>
 <body class="flex flex-col min-h-screen bg-gray-100 font-opensans text-gray-800">
+    {# Navigation rule (docs/ux-principles): nouns for places, ONE orange call to action
+       ("New round"). Everything else is a quiet link; rare tools live in dropdowns. #}
+    {# Pages whose own main button already is "build a round" hide the header copy,
+       so there is never more than one orange button on screen. #}
+    {% set show_new_round = current_user.is_authenticated and request.endpoint not in ['core.index', 'generate.build_music_round'] %}
+    {% macro nav_dropdown(label, icon=None) %}
+    <li class="nav-dropdown group relative">
+        <button type="button" class="nav-dropdown-trigger peer flex w-full md:w-auto items-center justify-between md:justify-start text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-2 md:py-1 min-h-[44px] md:min-h-0" aria-haspopup="true" aria-expanded="false">
+            <span>{% if icon %}<i class="{{ icon }} mr-2"></i>{% endif %}{{ label }}</span> <i class="fas fa-chevron-down ml-2 text-xs"></i>
+        </button>
+        <ul class="nav-dropdown-menu flex-col md:absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-full md:w-56 z-20" aria-label="{{ label }} options">
+            {{ caller() }}
+        </ul>
+    </li>
+    {% endmacro %}
+    {% macro nav_item(endpoint, label, icon=None) %}
+    <li><a class="flex items-center px-4 py-2 min-h-[44px] md:min-h-0 hover:bg-navy-50" href="{{ url_for(endpoint) }}">{% if icon %}<i class="{{ icon }} mr-2 w-4 text-center text-gray-500"></i>{% endif %}{{ label }}</a></li>
+    {% endmacro %}
+    {% macro nav_heading(label) %}
+    <li class="px-4 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{{ label }}</li>
+    {% endmacro %}
     <header>
-        <nav class="bg-navy-800 text-white shadow-md">
+        <nav class="bg-navy-800 text-white shadow-md" aria-label="Main navigation">
             <div class="container mx-auto px-4 py-3">
-                <div class="flex justify-between items-center">
+                <div class="flex flex-wrap justify-between items-center gap-x-4">
                     <a class="flex items-center text-xl font-bold" href="{{ url_for('core.index') }}">
-                        <img src="{{ url_for('static', filename='img/dark/logo.png') }}" alt="Quizzical Beats" class="h-8 mr-2">
-                        <span class="hidden sm:inline">Quizzical Beats</span>
+                        <img src="{{ url_for('static', filename='img/dark/logo.png') }}" alt="" class="h-8 mr-2">
+                        <span>Quizzical Beats</span>
                     </a>
-                    <button id="menu-toggle" type="button" class="md:hidden focus:outline-none focus:ring-2 focus:ring-teal-300 rounded p-2" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation menu">
-                        <i class="fas fa-bars"></i>
-                    </button>
-                    <div id="navbar-menu" class="hidden md:flex flex-grow items-center">
-                        <ul class="flex flex-col md:flex-row space-y-2 md:space-y-0 md:ml-8 md:space-x-6 mt-4 md:mt-0">
+                    <div class="flex items-center gap-2 md:hidden">
+                        {% if show_new_round %}
+                        <a href="{{ url_for('generate.build_music_round') }}" aria-label="New round" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2 px-3 rounded min-h-[44px] inline-flex items-center">
+                            <i class="fas fa-plus mr-1"></i> New
+                        </a>
+                        {% endif %}
+                        <button id="menu-toggle" type="button" class="focus:outline-none focus:ring-2 focus:ring-teal-300 rounded p-2 min-h-[44px] min-w-[44px]" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation menu">
+                            <i class="fas fa-bars"></i>
+                        </button>
+                    </div>
+                    <div id="navbar-menu" class="hidden md:flex w-full md:w-auto md:flex-grow flex-col md:flex-row md:items-center">
+                        <ul class="flex flex-col md:flex-row md:items-center md:ml-6 md:space-x-6 mt-3 md:mt-0">
                             {% if current_user.is_authenticated %}
-                                <li class="nav-dropdown group relative">
-                                    <button type="button" class="nav-dropdown-trigger peer flex items-center text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-1" aria-haspopup="true" aria-expanded="false">
-                                        <i class="fab fa-spotify mr-2"></i>Import Spotify <i class="fas fa-chevron-down ml-1"></i>
-                                    </button>
-                                    <ul class="nav-dropdown-menu flex-col absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-48 z-10" aria-label="Import Spotify options">
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('import_songs.import_song') }}">Song</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('import_songs.import_playlist') }}">Playlist</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('import_songs.import_album') }}">Album</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('core.search') }}">Search Spotify</a></li>
-                                        <li class="border-t border-gray-200 mt-1 pt-1">
-                                            <a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('import.import_official_playlists') }}">
-                                                <span class="flex items-center text-teal-600">
-                                                    <i class="fab fa-spotify mr-2"></i> Official Playlists
-                                                </span>
-                                            </a>
-                                        </li>
-                                    </ul>
-                                </li>
-                                <li class="nav-dropdown group relative">
-                                    <button type="button" class="nav-dropdown-trigger peer flex items-center text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-1" aria-haspopup="true" aria-expanded="false">
-                                        <i class="fab fa-deezer mr-2"></i>Import Deezer <i class="fas fa-chevron-down ml-1"></i>
-                                    </button>
-                                    <ul class="nav-dropdown-menu flex-col absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-48 z-10" aria-label="Import Deezer options">
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('deezer.import_deezer_track') }}">Song</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('deezer.import_deezer_playlist') }}">Playlist</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('deezer.import_deezer_album') }}">Album</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('deezer.deezer_search') }}">Search Deezer</a></li>
-                                        <li class="border-t border-gray-200 mt-1 pt-1">
-                                            <a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('deezer.browse_deezer_playlists') }}">
-                                                <span class="flex items-center" style="color: #00ACC1;">
-                                                    <i class="fab fa-deezer mr-2"></i> Official Playlists
-                                                </span>
-                                            </a>
-                                        </li>
-                                    </ul>
-                                </li>
-                                <li>
-                                    <a class="text-white hover:text-teal-500" href="{{ url_for('core.view_songs') }}">View Songs</a>
-                                </li>
-                                <li>
-                                    <a class="text-white hover:text-teal-500" href="{{ url_for('generate.build_music_round') }}">Build Round</a>
-                                </li>
-                                <li>
-                                    <a class="text-white hover:text-teal-500" href="{{ url_for('rounds.rounds_list') }}">View Rounds</a>
-                                </li>
-                                <li class="nav-dropdown group relative">
-                                    <button type="button" class="nav-dropdown-trigger peer flex items-center text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-1" aria-haspopup="true" aria-expanded="false">
-                                        Round Ops <i class="fas fa-chevron-down ml-1"></i>
-                                    </button>
-                                    <ul class="nav-dropdown-menu flex-col absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-48 z-10" aria-label="Round operations options">
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('rounds.rounds_calendar') }}">Calendar</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('rounds.rounds_analytics') }}">Analytics</a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('rounds.round_planning') }}">Planning Brief</a></li>
-                                    </ul>
-                                </li>
+                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-teal-500" href="{{ url_for('rounds.rounds_list') }}">Rounds</a></li>
+                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-teal-500" href="{{ url_for('core.view_songs') }}">Songs</a></li>
+                                {% call nav_dropdown('Add songs') %}
+                                    {{ nav_heading('Spotify') }}
+                                    {{ nav_item('core.search', 'Search', 'fab fa-spotify') }}
+                                    {{ nav_item('import_songs.import_playlist', 'Playlist') }}
+                                    {{ nav_item('import_songs.import_album', 'Album') }}
+                                    {{ nav_item('import_songs.import_song', 'Single song') }}
+                                    {{ nav_item('import.import_official_playlists', 'Official playlists') }}
+                                    {{ nav_heading('Deezer') }}
+                                    {{ nav_item('deezer.deezer_search', 'Search', 'fab fa-deezer') }}
+                                    {{ nav_item('deezer.import_deezer_playlist', 'Playlist') }}
+                                    {{ nav_item('deezer.import_deezer_album', 'Album') }}
+                                    {{ nav_item('deezer.import_deezer_track', 'Single song') }}
+                                    {{ nav_item('deezer.browse_deezer_playlists', 'Official playlists') }}
+                                {% endcall %}
+                                {% call nav_dropdown('More') %}
+                                    {{ nav_item('rounds.rounds_calendar', 'Calendar', 'fas fa-calendar-alt') }}
+                                    {{ nav_item('rounds.round_planning', 'Planning brief', 'fas fa-clipboard-list') }}
+                                    {{ nav_item('rounds.rounds_analytics', 'Analytics', 'fas fa-chart-line') }}
+                                {% endcall %}
                                 {% if current_user.is_admin %}
-                                <li class="nav-dropdown group relative">
-                                    <button type="button" class="nav-dropdown-trigger peer flex items-center text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-1" aria-haspopup="true" aria-expanded="false">
-                                        <i class="fas fa-shield-alt mr-2"></i>Admin <i class="fas fa-chevron-down ml-1"></i>
-                                    </button>
-                                    <ul class="nav-dropdown-menu flex-col absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-48 z-10" aria-label="Admin options">
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('admin.index') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-database mr-2"></i> Data Manager
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.system_settings') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-cogs mr-2"></i> System Settings
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.invites') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-user-plus mr-2"></i> User Invitations
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.backup_manager') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-download mr-2"></i> Backup Manager
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.storage_status') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-hard-drive mr-2"></i> Storage Status
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.seed_sources') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-chart-line mr-2"></i> Catalog Sources
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.seed_candidates') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-list-check mr-2"></i> Catalog Candidates
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('users.system_health') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-heartbeat mr-2"></i> System Health
-                                            </span>
-                                        </a></li>
-                                        <li><a class="block px-4 py-2 hover:bg-navy-50" href="{{ url_for('import.queue_status') }}">
-                                            <span class="flex items-center">
-                                                <i class="fas fa-tasks mr-2"></i> Import Queue
-                                            </span>
-                                        </a></li>
-                                    </ul>
-                                </li>
+                                {% call nav_dropdown('Admin', 'fas fa-shield-alt') %}
+                                    {{ nav_item('users.invites', 'Invite users', 'fas fa-user-plus') }}
+                                    {{ nav_item('users.system_settings', 'System settings', 'fas fa-cogs') }}
+                                    {{ nav_item('users.seed_sources', 'Catalog sources', 'fas fa-chart-line') }}
+                                    {{ nav_item('users.seed_candidates', 'Catalog candidates', 'fas fa-list-check') }}
+                                    {{ nav_item('import.queue_status', 'Import queue', 'fas fa-tasks') }}
+                                    {{ nav_item('users.system_health', 'System health', 'fas fa-heartbeat') }}
+                                    {{ nav_item('users.storage_status', 'Storage status', 'fas fa-hard-drive') }}
+                                    {{ nav_item('users.backup_manager', 'Backups', 'fas fa-download') }}
+                                    {{ nav_item('admin.index', 'Data manager', 'fas fa-database') }}
+                                {% endcall %}
                                 {% endif %}
                             {% endif %}
                         </ul>
-                        <div class="ml-auto">
+                        <div class="md:ml-auto mt-3 md:mt-0 pt-3 md:pt-0 border-t border-navy-600 md:border-0">
                             {% if current_user.is_authenticated %}
-                            <div class="flex items-center space-x-4">
-                                <a href="{{ url_for('users.profile') }}" class="text-white hover:text-teal-500 flex items-center">
+                            <div class="flex items-center justify-between md:justify-start md:space-x-4">
+                                {% if show_new_round %}
+                                <a href="{{ url_for('generate.build_music_round') }}" class="hidden md:inline-flex items-center bg-orange-500 hover:bg-orange-600 text-white font-semibold py-1.5 px-3 rounded">
+                                    <i class="fas fa-plus mr-1"></i> New round
+                                </a>
+                                {% endif %}
+                                <a href="{{ url_for('users.profile') }}" class="text-white hover:text-teal-500 flex items-center min-h-[44px] md:min-h-0" title="Profile and connected accounts">
                                     <i class="fas fa-user-circle mr-1"></i> {{ current_user.username }}
                                 </a>
-                                <a href="{{ url_for('users.logout') }}" class="bg-orange-500 hover:bg-orange-600 text-white py-1 px-3 rounded">
-                                    Logout
+                                <a href="{{ url_for('users.logout') }}" class="text-navy-100 hover:text-white underline-offset-2 hover:underline flex items-center min-h-[44px] md:min-h-0">
+                                    Log out
                                 </a>
                             </div>
                             {% else %}
                             <div class="flex items-center space-x-4">
-                                <a href="{{ url_for('users.login') }}" class="text-white hover:text-teal-500">
-                                    Login
+                                <a href="{{ url_for('users.login') }}" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-1.5 px-3 rounded">
+                                    Log in
                                 </a>
-                                <a href="{{ url_for('users.register') }}" class="bg-orange-500 hover:bg-orange-600 text-white py-1 px-3 rounded">
+                                {% if signups_allowed() %}
+                                <a href="{{ url_for('users.register') }}" class="text-white hover:text-teal-500">
                                     Register
                                 </a>
+                                {% endif %}
                             </div>
                             {% endif %}
                         </div>
@@ -247,16 +214,17 @@
                 </div>
             </div>
         </nav>
-    </header>    <main class="flex-grow container mx-auto px-4 py-6">
+    </header>
+    <main class="flex-grow container mx-auto px-4 py-6">
         <!-- Flash Messages - Global display for all pages -->
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 <div class="mb-6">
                     {% for category, message in messages %}
-                        <div class="mb-4 p-3 {% if category == 'danger' %}bg-red-100 text-red-700{% elif category == 'success' %}bg-green-100 text-green-700{% elif category == 'warning' %}bg-yellow-100 text-yellow-700{% elif category == 'info' %}bg-blue-100 text-blue-700{% else %}bg-blue-100 text-blue-700{% endif %} rounded shadow-sm">
+                        <div role="{% if category in ['danger', 'error'] %}alert{% else %}status{% endif %}" class="mb-4 p-3 {% if category in ['danger', 'error'] %}bg-red-100 text-red-700{% elif category == 'success' %}bg-green-100 text-green-700{% elif category == 'warning' %}bg-yellow-100 text-yellow-700{% elif category == 'info' %}bg-blue-100 text-blue-700{% else %}bg-blue-100 text-blue-700{% endif %} rounded shadow-sm">
                             <div class="flex items-center justify-between">
                                 <span>{{ message }}</span>
-                                <button onclick="this.parentElement.parentElement.style.display='none'" class="text-lg leading-none hover:opacity-75 ml-2">&times;</button>
+                                <button type="button" aria-label="Dismiss message" onclick="this.parentElement.parentElement.style.display='none'" class="text-lg leading-none hover:opacity-75 ml-2 min-h-[44px] min-w-[44px]">&times;</button>
                             </div>
                         </div>
                     {% endfor %}

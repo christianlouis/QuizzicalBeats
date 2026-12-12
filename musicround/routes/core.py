@@ -89,7 +89,35 @@ def index():
     if not current_user.is_authenticated:
         return redirect(url_for('users.login'))
     
-    return render_template('homepage.html', user_info={'display_name': current_user.username})
+    return render_template(
+        'homepage.html',
+        user_info={'display_name': current_user.username},
+        **_start_page_context(),
+    )
+
+
+def _start_page_context():
+    """Collect what the start page needs to point at the single next step.
+
+    Returns:
+        Dictionary with the library size, the songs needed for one round and
+        the user's most recent rounds (newest first).
+    """
+    from musicround.routes.rounds import _visible_rounds_query
+
+    from musicround.routes.generate import songs_per_round as songs_needed
+    recent_rounds = (
+        _visible_rounds_query()
+        .order_by(Round.created_at.desc(), Round.id.desc())
+        .limit(3)
+        .all()
+    )
+    return {
+        'song_count': Song.query.count(),
+        'songs_needed': songs_needed,
+        'recent_rounds': recent_rounds,
+        'has_rounds': bool(recent_rounds),
+    }
 
 @core_bp.route('/search', methods=['GET'])
 @login_required

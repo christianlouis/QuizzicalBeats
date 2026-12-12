@@ -2,55 +2,86 @@
 
 {% block title %}Quizzical Beats - Where trivia meets the rhythm{% endblock %}
 
+{# Start page rule (docs/ux-principles): one message, one primary action.
+   The action is always the single next step for this user. #}
+{% set needs_songs = song_count < songs_needed %}
 {% block content %}
-    <div class="flex flex-col justify-center items-center min-h-[80vh] py-12 px-4">
-        <div class="text-center mb-10">
-            <h1 class="text-4xl md:text-5xl font-bold text-navy-800 font-montserrat mb-4">Welcome to Quizzical Beats</h1>
-            <p class="text-xl text-gray-600 max-w-2xl mx-auto">Where trivia meets the rhythm. Create unforgettable music rounds for your pub quiz or trivia night.</p>
-        </div>
-        
-        <div class="w-full max-w-md bg-white shadow-lg rounded-lg overflow-hidden mb-10">
-            <div class="bg-teal-500 text-white text-center py-4">
-                <h2 class="text-2xl font-montserrat font-semibold">Welcome, {{ user_info['display_name'] }}</h2>
-            </div>
-            <div class="p-6">
-                <ul class="space-y-3">
-                    <li class="flex border-b border-gray-100 pb-2">
-                        <span class="text-navy-800 font-semibold w-28">Username:</span>
-                        <span class="text-gray-600">{{ current_user.username }}</span>
-                    </li>
-                    <li class="flex border-b border-gray-100 pb-2">
-                        <span class="text-navy-800 font-semibold w-28">Email:</span>
-                        <span class="text-gray-600">{{ current_user.email }}</span>
-                    </li>
-                    {% if current_user.first_name or current_user.last_name %}
-                    <li class="flex border-b border-gray-100 pb-2">
-                        <span class="text-navy-800 font-semibold w-28">Name:</span>
-                        <span class="text-gray-600">{{ current_user.first_name }} {{ current_user.last_name }}</span>
-                    </li>
-                    {% endif %}
-                </ul>
-                
-                <div class="mt-6 flex flex-col space-y-3">
-                    <a href="{{ url_for('generate.build_music_round') }}" 
-                       class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2 px-4 rounded-md transition-colors text-center">
-                        <i class="fas fa-music mr-2"></i> Build a Music Round
-                    </a>
-                    <a href="{{ url_for('core.view_songs') }}"
-                       class="bg-teal-500 hover:bg-teal-600 text-white font-semibold py-2 px-4 rounded-md transition-colors text-center">
-                        <i class="fas fa-list mr-2"></i> View Your Songs
-                    </a>
-                    <a href="{{ url_for('users.profile') }}"
-                       class="bg-navy-600 hover:bg-navy-700 text-white font-semibold py-2 px-4 rounded-md transition-colors text-center">
-                        <i class="fas fa-user mr-2"></i> My Profile
-                    </a>
-                </div>
-            </div>
-        </div>
-        
-        <div class="text-center text-gray-600 max-w-2xl">
-            <p class="italic">"The soundtrack to your smartest guesses."</p>
-        </div>
-    </div>
-{% endblock %}
+<div class="max-w-3xl mx-auto py-6 md:py-10">
+    <section class="bg-white shadow-md rounded-lg p-6 md:p-10 text-center" aria-labelledby="start-heading">
+        {% if needs_songs %}
+        <h1 id="start-heading" class="text-3xl md:text-4xl font-bold text-navy-800 font-montserrat mb-3">First, add some songs</h1>
+        <p class="text-lg text-gray-600 mb-6">
+            A round needs {{ songs_needed }} songs. Your library has {{ song_count }}.
+            Import a playlist and you are ready to go.
+        </p>
+        <a href="{{ url_for('import_songs.import_playlist') }}" data-start-cta="import"
+           class="inline-flex items-center justify-center w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white text-lg font-semibold py-3 px-8 rounded-md transition-colors min-h-[48px]">
+            <i class="fas fa-cloud-download-alt mr-2"></i> Import a playlist
+        </a>
+        <p class="mt-4 text-sm text-gray-600">
+            No Spotify account linked?
+            <a class="text-teal-700 underline" href="{{ url_for('deezer.browse_deezer_playlists') }}">Pick an official Deezer playlist</a>
+            or <a class="text-teal-700 underline" href="{{ url_for('generate.import_text_playlist') }}">paste a song list</a>.
+        </p>
+        {% else %}
+        <h1 id="start-heading" class="text-3xl md:text-4xl font-bold text-navy-800 font-montserrat mb-3">
+            {% if has_rounds %}Build your next music round{% else %}Build your first music round{% endif %}
+        </h1>
+        <p class="text-lg text-gray-600 mb-6">
+            {{ songs_needed }} songs, one MP3, one answer sheet. Done in about two minutes.
+        </p>
+        <a href="{{ url_for('generate.build_music_round') }}" data-start-cta="build"
+           class="inline-flex items-center justify-center w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white text-lg font-semibold py-3 px-8 rounded-md transition-colors min-h-[48px]">
+            <i class="fas fa-music mr-2"></i> Build a music round
+        </a>
+        {% endif %}
 
+        <ol class="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-3 text-left" aria-label="How it works">
+            <li class="rounded-md border p-3 {% if needs_songs %}border-orange-500 bg-orange-50{% else %}border-gray-200{% endif %}">
+                <div class="text-xs font-semibold uppercase tracking-wide {% if needs_songs %}text-orange-700{% else %}text-green-700{% endif %}">
+                    {% if needs_songs %}Step 1 · now{% else %}<i class="fas fa-check mr-1"></i>Step 1 · done{% endif %}
+                </div>
+                <div class="font-semibold text-navy-800">Add songs</div>
+                <div class="text-sm text-gray-600">{{ song_count }} songs in the library</div>
+            </li>
+            <li class="rounded-md border p-3 {% if not needs_songs %}border-orange-500 bg-orange-50{% else %}border-gray-200{% endif %}">
+                <div class="text-xs font-semibold uppercase tracking-wide {% if not needs_songs %}text-orange-700{% else %}text-gray-500{% endif %}">
+                    Step 2{% if not needs_songs %} · now{% endif %}
+                </div>
+                <div class="font-semibold text-navy-800">Build the round</div>
+                <div class="text-sm text-gray-600">Pick a mix, check the songs, save</div>
+            </li>
+            <li class="rounded-md border border-gray-200 p-3">
+                <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Step 3</div>
+                <div class="font-semibold text-navy-800">Get MP3 and answer sheet</div>
+                <div class="text-sm text-gray-600">Ready to play at the quiz</div>
+            </li>
+        </ol>
+    </section>
+
+    {% if recent_rounds %}
+    <section class="mt-8" aria-labelledby="recent-heading">
+        <div class="flex items-baseline justify-between mb-3">
+            <h2 id="recent-heading" class="text-xl font-semibold text-navy-800 font-montserrat">Pick up where you left off</h2>
+            <a class="text-teal-700 underline text-sm" href="{{ url_for('rounds.rounds_list') }}">All rounds</a>
+        </div>
+        <ul class="bg-white shadow-md rounded-lg divide-y divide-gray-200">
+            {% for round in recent_rounds %}
+            <li>
+                <a href="{{ url_for('rounds.round_detail', round_id=round.id) }}" class="flex items-center justify-between gap-3 px-4 py-3 min-h-[56px] hover:bg-gray-50">
+                    <span>
+                        <span class="block font-semibold text-navy-800">{{ round.name or 'Round #' + round.id|string }}</span>
+                        <span class="block text-sm text-gray-600">
+                            {{ round.created_at.strftime('%d %b %Y') }}
+                            {% if round.mp3_generated %}· MP3 ready{% else %}· MP3 still to do{% endif %}
+                        </span>
+                    </span>
+                    <span class="text-teal-700 font-semibold whitespace-nowrap">Open <i class="fas fa-arrow-right ml-1"></i></span>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

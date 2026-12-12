@@ -457,9 +457,12 @@ def create_app(config=None):
     @app.context_processor
     def inject_version():
         from musicround.version import get_version_str, VERSION_INFO
+        from musicround.helpers.auth_helpers import signups_allowed
         return {
             'get_version_str': get_version_str,
-            'version_info': VERSION_INFO
+            'version_info': VERSION_INFO,
+            # Callable so only pages that show a "Register" link pay for the lookup.
+            'signups_allowed': signups_allowed,
         }
     
     # Import User model here to avoid circular imports
