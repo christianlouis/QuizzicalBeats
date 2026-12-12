@@ -783,6 +783,11 @@ def main():
                 )
                 result['defaults_added_count'] = added['created_count']
                 result['setlistfm_artists'] = top_artists
+                if args.json_output:
+                    print(json.dumps(result, indent=2, sort_keys=True))
+                # Failures and the summary go last, so they stay in view when a
+                # log viewer only shows the tail of a long JSON payload.
+                sys.stdout.flush()
                 for item in result['processed']:
                     if item['status'] == 'failed':
                         print(
@@ -790,13 +795,13 @@ def main():
                             f"{item.get('error')}",
                             file=sys.stderr,
                         )
-                if args.json_output:
-                    print(json.dumps(result, indent=2, sort_keys=True))
-                else:
-                    print(
-                        "Catalog source refresh complete: "
-                        f"{result['processed_count']} source(s), {result['failed_count']} failed."
-                    )
+                sys.stderr.flush()
+                print(
+                    "Catalog source refresh complete: "
+                    f"{result['processed_count']} source(s), {result['failed_count']} failed, "
+                    f"{top_artists.get('created_count', 0)} setlist.fm artist source(s) added.",
+                    file=sys.stderr if args.json_output else sys.stdout,
+                )
                 return 0 if result['ok'] else 1
     elif args.command == 'deployment':
         if args.deployment_action == 'smoke':
