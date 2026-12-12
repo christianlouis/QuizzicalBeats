@@ -4,64 +4,38 @@
 
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 py-8">
-    <div class="mb-8">
-        <h1 class="text-3xl font-bold text-navy-800 font-montserrat mb-2">Your Music Quizzes</h1>
-        <p class="text-gray-600">Browse and manage all your created music quizzes.</p>
+    <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+            <h1 class="text-3xl font-bold text-navy-800 font-montserrat mb-1">Your rounds</h1>
+            <p class="text-gray-600">{{ pagination.total }} saved. Open one to get its MP3 and answer sheet.</p>
+        </div>
     </div>
 
     <div class="bg-white shadow-md rounded-lg overflow-hidden">
-        <div class="p-4 bg-navy-50 border-b">
-            <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
-                <div>
-                    <h2 class="text-xl font-semibold text-navy-800">Saved Quizzes</h2>
-                    <p class="text-sm text-gray-600 mt-1">{{ pagination.total }} quizzes stored</p>
-                </div>
-                <form method="get" action="{{ url_for('rounds.rounds_list') }}" class="flex flex-col sm:flex-row sm:items-end gap-3">
-                    <div>
-                        <label for="roundPageSize" class="block text-sm font-medium text-gray-700 mb-1">Records per page</label>
-                        <select id="roundPageSize" name="per_page" class="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500">
-                            {% for size in [10, 25, 50, 100] %}
-                            <option value="{{ size }}" {% if filters.per_page == size %}selected{% endif %}>{{ size }} quizzes</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <button type="submit" class="bg-teal-500 hover:bg-teal-600 text-white py-2 px-4 rounded-md transition-colors text-sm font-semibold">
-                        <i class="fas fa-filter mr-1"></i> Apply
-                    </button>
-                </form>
-                <a href="{{ url_for('generate.build_music_round') }}" class="bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded-md transition-colors text-sm font-semibold">
-                    <i class="fas fa-plus mr-1"></i> Create New Quiz
-                </a>
-                <a href="{{ url_for('rounds.rounds_calendar') }}" class="bg-navy-700 hover:bg-navy-800 text-white py-2 px-4 rounded-md transition-colors text-sm font-semibold">
-                    <i class="fas fa-calendar-alt mr-1"></i> Calendar
-                </a>
-                <a href="{{ url_for('rounds.rounds_analytics') }}" class="bg-teal-500 hover:bg-teal-600 text-white py-2 px-4 rounded-md transition-colors text-sm font-semibold">
-                    <i class="fas fa-chart-line mr-1"></i> Analytics
-                </a>
-            </div>
-        </div>
-        
         <div class="overflow-x-auto">
             <table class="w-full table-auto">
                 <thead class="bg-gray-100 text-gray-700">
                     <tr>
-                        <th class="px-4 py-3 text-left font-semibold">ID</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">ID</th>
                         <th class="px-4 py-3 text-left font-semibold">Name</th>
-                        <th class="px-4 py-3 text-left font-semibold">Owner</th>
-                        <th class="px-4 py-3 text-left font-semibold">Type</th>
-                        <th class="px-4 py-3 text-left font-semibold">Criteria</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Owner</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Type</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Criteria</th>
                         <th class="px-4 py-3 text-left font-semibold">Readiness</th>
-                        <th class="px-4 py-3 text-left font-semibold">Schedule</th>
-                        <th class="px-4 py-3 text-left font-semibold">Created</th>
-                        <th class="px-4 py-3 text-left font-semibold">Actions</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Schedule</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Created</th>
+                        <th class="px-4 py-3 text-left font-semibold"><span class="sr-only">Open</span></th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-200">
                     {% for round in rounds %}
                     <tr class="hover:bg-gray-50">
-                        <td class="px-4 py-3">{{ round.id }}</td>
-                        <td class="px-4 py-3 font-medium">{{ round.name or 'Quiz #' + round.id|string }}</td>
-                        <td class="px-4 py-3">
+                        <td class="hidden md:table-cell px-4 py-3">{{ round.id }}</td>
+                        <td class="px-4 py-3 font-medium">
+                            <a class="text-navy-800 hover:underline" href="{{ url_for('rounds.round_detail', round_id=round.id) }}">{{ round.name or 'Round #' + round.id|string }}</a>
+                            <div class="md:hidden text-xs font-normal text-gray-500">{{ round.created_at.strftime('%d %b %Y') }}</div>
+                        </td>
+                        <td class="hidden md:table-cell px-4 py-3">
                             <div class="text-sm text-gray-700">
                                 {% if round.owner %}
                                     {{ round.owner.username }}
@@ -76,7 +50,7 @@
                                 {{ round.visibility|capitalize }}
                             </span>
                         </td>
-                        <td class="px-4 py-3">
+                        <td class="hidden md:table-cell px-4 py-3">
                             <span class="px-2 py-1 text-xs font-semibold rounded-full 
                                 {% if round.round_type == 'Random' %}bg-navy-100 text-navy-800
                                 {% elif round.round_type == 'Decade' %}bg-teal-100 text-teal-800
@@ -86,10 +60,10 @@
                                 {{ round.round_type }}
                             </span>
                         </td>
-                        <td class="px-4 py-3">{{ round.round_criteria_used }}</td>
+                        <td class="hidden md:table-cell px-4 py-3">{{ round.round_criteria_used }}</td>
                         {% set status = round_statuses.get(round.id) %}
                         <td class="px-4 py-3">
-                            <span title="{{ status.readiness.hint }}" class="px-2 py-1 text-xs font-semibold rounded-full
+                            <span title="{{ status.readiness.hint }}" class="whitespace-nowrap px-2 py-1 text-xs font-semibold rounded-full
                                 {% if status.readiness.color == 'green' %}bg-green-100 text-green-800
                                 {% elif status.readiness.color == 'yellow' %}bg-yellow-100 text-yellow-800
                                 {% elif status.readiness.color == 'red' %}bg-red-100 text-red-800
@@ -100,7 +74,7 @@
                                 {{ status.readiness.resolved_song_count }}/{{ status.readiness.stored_song_count }} songs resolve
                             </div>
                         </td>
-                        <td class="px-4 py-3">
+                        <td class="hidden md:table-cell px-4 py-3">
                             <span title="{{ status.schedule.destination or '' }}" class="px-2 py-1 text-xs font-semibold rounded-full
                                 {% if status.schedule.color == 'blue' %}bg-blue-100 text-blue-800
                                 {% elif status.schedule.color == 'green' %}bg-green-100 text-green-800
@@ -115,20 +89,20 @@
                                 </div>
                             {% endif %}
                         </td>
-                        <td class="px-4 py-3 text-gray-600 text-sm">{{ round.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                        <td class="hidden md:table-cell px-4 py-3 text-gray-600 text-sm">{{ round.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
                         <td class="px-4 py-3">
                             <a href="{{ url_for('rounds.round_detail', round_id=round.id) }}" 
-                               class="bg-teal-500 hover:bg-teal-600 text-white py-1.5 px-3 rounded text-sm transition-colors">
-                                <i class="fas fa-eye mr-1"></i> View
+                               class="inline-flex items-center min-h-[44px] md:min-h-0 bg-teal-600 hover:bg-teal-700 text-white py-1.5 px-3 rounded text-sm transition-colors">
+                                Open<span class="sr-only"> {{ round.name or 'round ' + round.id|string }}</span>
                             </a>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
                         <td colspan="9" class="px-4 py-8 text-center text-gray-500">
-                            <p class="mb-3">You haven't created any music quizzes yet.</p>
-                            <a href="{{ url_for('generate.build_music_round') }}" class="inline-block bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded transition-colors text-sm">
-                                <i class="fas fa-plus-circle mr-1"></i> Create Your First Quiz
+                            <p class="mb-3">No rounds yet. Your first one takes about two minutes.</p>
+                            <a href="{{ url_for('generate.build_music_round') }}" class="inline-block bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded transition-colors font-semibold">
+                                <i class="fas fa-music mr-1"></i> Build a music round
                             </a>
                         </td>
                     </tr>
@@ -164,20 +138,14 @@
         {% endif %}
     </div>
     
-    <div class="mt-8 bg-navy-50 rounded-lg p-6 border border-navy-100">
-        <h3 class="text-xl font-semibold text-navy-800 mb-3 font-montserrat">Quiz Tips</h3>
-        <ul class="list-disc pl-5 space-y-2 text-gray-700">
-            <li>Export your quizzes to PDF for easy printing of answer sheets</li>
-            <li>Generate MP3s to play your music round with consistent timing</li>
-            <li>Mix different decades and genres for a balanced challenge</li>
-            <li>Keep track of which rounds you've used to avoid repeating songs</li>
-        </ul>
-    </div>
-    
-    <div class="mt-4 flex gap-4 justify-center">
-        <a href="{{ url_for('generate.import_playlist') }}" class="inline-block bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded-md transition-colors text-sm font-semibold">
-            <i class="fas fa-cloud-download-alt mr-1"></i> Import Playlist
-        </a>
-    </div>
+    <form method="get" action="{{ url_for('rounds.rounds_list') }}" class="mt-4 flex items-center justify-end gap-2 text-sm text-gray-600">
+        <label for="roundPageSize">Rounds per page</label>
+        <select id="roundPageSize" name="per_page" class="!w-auto px-2 py-1 border border-gray-300 rounded-md" onchange="this.form.submit()">
+            {% for size in [10, 25, 50, 100] %}
+            <option value="{{ size }}" {% if filters.per_page == size %}selected{% endif %}>{{ size }}</option>
+            {% endfor %}
+        </select>
+        <noscript><button type="submit" class="underline">Apply</button></noscript>
+    </form>
 </div>
 {% endblock %}

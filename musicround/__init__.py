@@ -457,9 +457,26 @@ def create_app(config=None):
     @app.context_processor
     def inject_version():
         from musicround.version import get_version_str, VERSION_INFO
+        from musicround.helpers.auth_helpers import signups_allowed
+
+        def register_link_visible():
+            """Whether templates should offer 'Register'.
+
+            Error pages share the base layout, so a failing settings lookup
+            (for example while the database is down) must hide the link
+            instead of breaking the page that reports the problem.
+            """
+            try:
+                return signups_allowed()
+            except Exception:
+                db.session.rollback()
+                return False
+
         return {
             'get_version_str': get_version_str,
-            'version_info': VERSION_INFO
+            'version_info': VERSION_INFO,
+            # Callable so only pages that show a "Register" link pay for the lookup.
+            'signups_allowed': register_link_visible,
         }
     
     # Import User model here to avoid circular imports
