@@ -3186,6 +3186,10 @@ def record_seed_source_run(
     }
 
 
+SEED_SOURCE_CANDIDATE_KEY_MAX_LENGTH = 128
+SEED_SOURCE_CANDIDATE_TEXT_MAX_LENGTH = 300
+
+
 def _seed_source_candidate_key(candidate: Mapping[str, Any]) -> str:
     """Build a stable source-local identity without trusting display text alone."""
     for name in (
@@ -3194,7 +3198,12 @@ def _seed_source_candidate_key(candidate: Mapping[str, Any]) -> str:
     ):
         value = str(candidate.get(name) or '').strip()
         if value:
-            return f'{name}:{value.casefold()}'
+            key = f'{name}:{value.casefold()}'
+            if len(key) > SEED_SOURCE_CANDIDATE_KEY_MAX_LENGTH:
+                # setlist.fm medleys join dozens of song names; keep the key stable but bounded.
+                digest = hashlib.sha256(value.casefold().encode('utf-8')).hexdigest()
+                key = f'{name}:sha256:{digest}'
+            return key
     identity = {
         'title': str(candidate.get('title') or '').strip().casefold(),
         'artist': str(candidate.get('artist') or '').strip().casefold(),
@@ -3256,7 +3265,9 @@ def persist_seed_source_candidates(
             candidate = SeedSourceCandidate(
                 seed_source_id=source.id,
                 external_key=external_key,
-                title=str(payload.get('title') or '').strip() or 'Untitled candidate',
+                title=(
+                    str(payload.get('title') or '').strip() or 'Untitled candidate'
+                )[:SEED_SOURCE_CANDIDATE_TEXT_MAX_LENGTH],
                 first_seen_at=now,
                 needs_review=bool(payload.get('needs_review')),
                 review_status='pending',
@@ -3272,6 +3283,8 @@ def persist_seed_source_candidates(
                 'isrc', 'recording_mbid',
             }:
                 value = str(value).strip() if value is not None else None
+            if field in {'title', 'artist', 'album_name'} and value:
+                value = value[:SEED_SOURCE_CANDIDATE_TEXT_MAX_LENGTH]
             if field == 'title' and not value:
                 continue
             setattr(candidate, field, value)
