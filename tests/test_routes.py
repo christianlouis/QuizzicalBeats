@@ -319,7 +319,16 @@ class TestAuthenticatedRoutes:
 
     def test_build_music_round_tag_select_has_label(self, app, client):
         """The tag round select should have an explicit accessible label."""
+        from musicround.models import Song, Tag, db
+
         self._login(app, client)
+        # The tag picker only shows once a round can be built and a tag exists.
+        with app.app_context():
+            for index in range(8):
+                db.session.add(Song(title=f'Song {index}', artist=f'Artist {index}',
+                                    deezer_id=9100 + index))
+            db.session.add(Tag(name='Party'))
+            db.session.commit()
         response = client.get('/build-music-round')
 
         assert response.status_code == 200

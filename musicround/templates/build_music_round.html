@@ -1,112 +1,93 @@
 {% extends 'base.html' %}
 
-{% block title %}Build Music Quiz - Quizzical Beats{% endblock %}
+{% block title %}Build a music round - Quizzical Beats{% endblock %}
 
+{# Page rule (docs/ux-principles): one decision here, how the songs are picked.
+   "Surprise me" is the main button, every other way is a quiet alternative. #}
+{% set quiet_btn = 'bg-white hover:bg-gray-50 text-navy-800 border border-navy-800' %}
 {% block content %}
-<div class="max-w-6xl mx-auto px-4 py-8">
-    <div class="text-center mb-8">
-        <h1 class="text-3xl md:text-4xl font-bold text-navy-800 font-montserrat mb-3">Create Your Music Quiz</h1>
-        <p class="text-lg text-gray-600 max-w-2xl mx-auto">Choose your preferred method to generate the perfect music round for your trivia night.</p>
-    </div>
-    
-    <form method="POST" action="{{ url_for('generate.build_music_round') }}">
+<div class="max-w-3xl mx-auto py-6 md:py-10">
+    <ol class="flex items-center gap-2 text-sm text-gray-600 mb-4" aria-label="Progress">
+        <li class="font-semibold text-navy-800" aria-current="step">1 Pick songs</li>
+        <li aria-hidden="true">›</li>
+        <li>2 Check and save</li>
+        <li aria-hidden="true">›</li>
+        <li>3 MP3 and answer sheet</li>
+    </ol>
+
+    {% if song_count < songs_needed %}
+    <section class="bg-white shadow-md rounded-lg p-6 md:p-10 text-center" data-builder-state="empty">
+        <h1 class="text-3xl font-bold text-navy-800 font-montserrat mb-3">First, add some songs</h1>
+        <p class="text-lg text-gray-600 mb-6">
+            A round needs {{ songs_needed }} songs. Your library has {{ song_count }}.
+            Import a playlist, then come back here.
+        </p>
+        <a href="{{ url_for('generate.import_playlist') }}"
+           class="inline-flex items-center justify-center w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white text-lg font-semibold py-3 px-8 rounded-md transition-colors min-h-[48px]">
+            <i class="fas fa-cloud-download-alt mr-2"></i> Build from a playlist
+        </a>
+        <p class="mt-4 text-sm text-gray-600">
+            Or <a class="text-teal-700 underline" href="{{ url_for('generate.import_text_playlist') }}">paste a song list</a>.
+        </p>
+    </section>
+    {% else %}
+    <form method="POST" action="{{ url_for('generate.build_music_round') }}" data-builder-state="ready">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-        
-        <div class="mb-6 bg-white shadow-md rounded-lg p-6">
-            <h3 class="text-xl font-semibold text-navy-800 font-montserrat mb-4">Round Details</h3>
-            <div class="mb-4">
-                <label for="round_name" class="block text-gray-700 text-sm font-bold mb-2">Round Name (Optional)</label>
-                <input type="text" name="round_name" id="round_name" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" placeholder="Enter a name for this round">
-            </div>
-        </div>
-        
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
-            <!-- Random Selection Card -->
-            <div class="bg-white shadow-md rounded-lg overflow-hidden border border-gray-200 transition-transform hover:transform hover:scale-[1.02]">
-                <div class="h-24 bg-gradient-to-r from-navy-700 to-navy-900 flex items-center justify-center text-white">
-                    <i class="fas fa-random text-4xl"></i>
-                </div>
-                <div class="p-6">
-                    <h5 class="text-xl font-semibold text-navy-800 font-montserrat mb-3">Random Selection</h5>
-                    <p class="text-gray-600 mb-5 h-20">Create a music quiz with randomly selected songs from different artists and decades for a diverse challenge.</p>
-                    <button type="submit" name="round_type" value="Random" class="bg-orange-500 hover:bg-orange-600 text-white py-3 px-4 rounded-md transition-colors w-full font-semibold">
-                        <i class="fas fa-dice mr-2"></i> Generate Random Round
+
+        <section class="bg-white shadow-md rounded-lg p-6 md:p-10 text-center">
+            <h1 class="text-3xl md:text-4xl font-bold text-navy-800 font-montserrat mb-3">Build a music round</h1>
+            <p class="text-lg text-gray-600 mb-6">
+                {{ songs_needed }} songs from your library, different artists and decades.
+                You check them before anything is saved.
+            </p>
+            <button type="submit" name="round_type" value="Random"
+                    class="inline-flex items-center justify-center w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white text-lg font-semibold py-3 px-8 rounded-md transition-colors min-h-[48px]">
+                <i class="fas fa-dice mr-2"></i> Surprise me
+            </button>
+        </section>
+
+        <section class="mt-8" aria-labelledby="other-ways-heading">
+            <h2 id="other-ways-heading" class="text-xl font-semibold text-navy-800 font-montserrat mb-3">Or pick with a theme</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="bg-white shadow-md rounded-lg p-4">
+                    <h3 class="font-semibold text-navy-800">One decade</h3>
+                    <p class="text-sm text-gray-600 mb-3">The decade you have played least so far.</p>
+                    <button type="submit" name="round_type" value="Decade" class="{{ quiet_btn }} w-full min-h-[44px] py-2 px-4 rounded-md font-semibold">
+                        <i class="fas fa-hourglass-half mr-2"></i> Pick a decade round
                     </button>
                 </div>
-            </div>
-            
-            <!-- Decade Card -->
-            <div class="bg-white shadow-md rounded-lg overflow-hidden border border-gray-200 transition-transform hover:transform hover:scale-[1.02]">
-                <div class="h-24 bg-gradient-to-r from-teal-500 to-teal-700 flex items-center justify-center text-white">
-                    <i class="fas fa-calendar-alt text-4xl"></i>
-                </div>
-                <div class="p-6">
-                    <h5 class="text-xl font-semibold text-navy-800 font-montserrat mb-3">By Decade</h5>
-                    <p class="text-gray-600 mb-5 h-20">Create a themed music quiz with songs from a specific decade that has been used the least in your quizzes.</p>
-                    <button type="submit" name="round_type" value="Decade" class="bg-orange-500 hover:bg-orange-600 text-white py-3 px-4 rounded-md transition-colors w-full font-semibold">
-                        <i class="fas fa-hourglass-half mr-2"></i> Generate Decade Round
+                <div class="bg-white shadow-md rounded-lg p-4">
+                    <h3 class="font-semibold text-navy-800">One genre</h3>
+                    <p class="text-sm text-gray-600 mb-3">The genre you have played least so far.</p>
+                    <button type="submit" name="round_type" value="Genre" class="{{ quiet_btn }} w-full min-h-[44px] py-2 px-4 rounded-md font-semibold">
+                        <i class="fas fa-guitar mr-2"></i> Pick a genre round
                     </button>
                 </div>
-            </div>
-            
-            <!-- Genre Card -->
-            <div class="bg-white shadow-md rounded-lg overflow-hidden border border-gray-200 transition-transform hover:transform hover:scale-[1.02]">
-                <div class="h-24 bg-gradient-to-r from-orange-500 to-orange-700 flex items-center justify-center text-white">
-                    <i class="fas fa-guitar text-4xl"></i>
-                </div>
-                <div class="p-6">
-                    <h5 class="text-xl font-semibold text-navy-800 font-montserrat mb-3">By Genre</h5>
-                    <p class="text-gray-600 mb-5 h-20">Create a themed music quiz with songs from a specific genre that has been used the least in your quizzes.</p>
-                    <button type="submit" name="round_type" value="Genre" class="bg-orange-500 hover:bg-orange-600 text-white py-3 px-4 rounded-md transition-colors w-full font-semibold">
-                        <i class="fas fa-music mr-2"></i> Generate Genre Round
-                    </button>
-                </div>
-            </div>
-            
-            <!-- Tag Card -->
-            <div class="bg-white shadow-md rounded-lg overflow-hidden border border-gray-200 transition-transform hover:transform hover:scale-[1.02]">
-                <div class="h-24 bg-gradient-to-r from-purple-500 to-purple-700 flex items-center justify-center text-white">
-                    <i class="fas fa-tags text-4xl"></i>
-                </div>
-                <div class="p-6">
-                    <h5 class="text-xl font-semibold text-navy-800 font-montserrat mb-3">By Tag</h5>
-                    <p class="text-gray-600 mb-3 h-20">Create a music quiz with songs that share a specific tag from your collection.</p>
-                    <label for="tag_name" class="sr-only">Select a tag for this music round</label>
-                    <select id="tag_name" name="tag_name" class="shadow border rounded w-full py-2 px-3 text-gray-700 mb-3 leading-tight focus:outline-none focus:shadow-outline">
-                        <option value="">Select a Tag</option>
+                {% if tags %}
+                <div class="bg-white shadow-md rounded-lg p-4">
+                    <h3 class="font-semibold text-navy-800"><label for="tag_name">One of your tags</label></h3>
+                    <p class="text-sm text-gray-600 mb-3">Songs that share a tag from your library.</p>
+                    <select id="tag_name" name="tag_name" class="shadow border rounded py-2 px-3 text-gray-700 mb-3 min-h-[44px]">
+                        <option value="">Choose a tag</option>
                         {% for tag in tags %}
-                            <option value="{{ tag }}">{{ tag }}</option>
+                            <option value="{{ tag }}" {% if tag == selected_tag %}selected{% endif %}>{{ tag }}</option>
                         {% endfor %}
                     </select>
-                    <button type="submit" name="round_type" value="Tag" class="bg-orange-500 hover:bg-orange-600 text-white py-3 px-4 rounded-md transition-colors w-full font-semibold">
-                        <i class="fas fa-tag mr-2"></i> Generate Tag Round
+                    <button type="submit" name="round_type" value="Tag" class="{{ quiet_btn }} w-full min-h-[44px] py-2 px-4 rounded-md font-semibold">
+                        <i class="fas fa-tag mr-2"></i> Pick a tag round
                     </button>
                 </div>
+                {% endif %}
+                <div class="bg-white shadow-md rounded-lg p-4">
+                    <h3 class="font-semibold text-navy-800">An existing playlist</h3>
+                    <p class="text-sm text-gray-600 mb-3">Paste a Spotify or Deezer playlist link, or a plain song list.</p>
+                    <a href="{{ url_for('generate.import_playlist') }}" class="{{ quiet_btn }} w-full min-h-[44px] inline-flex items-center justify-center py-2 px-4 rounded-md font-semibold">
+                        <i class="fas fa-cloud-download-alt mr-2"></i> Build from a playlist
+                    </a>
+                </div>
             </div>
-        </div>
+        </section>
     </form>
-    
-    <div class="mt-10 flex flex-col md:flex-row gap-6">
-        <div class="flex-1 bg-navy-50 rounded-lg p-6 border border-navy-100 text-center">
-            <h3 class="text-xl font-semibold text-navy-800 mb-2 font-montserrat">Need more songs?</h3>
-            <p class="text-gray-600 mb-4">Import more songs from Spotify or Deezer to create even better music quizzes.</p>
-            <div class="flex flex-wrap justify-center gap-4">
-                <a href="{{ url_for('core.search') }}" class="bg-[#1DB954] hover:bg-[#1AA346] text-white py-2 px-4 rounded-md transition-colors inline-flex items-center">
-                    <i class="fab fa-spotify mr-2"></i> Import from Spotify
-                </a>
-                <a href="{{ url_for('deezer.deezer_search') }}" class="bg-[#a238ff] hover:bg-[#8a30d8] text-white py-2 px-4 rounded-md transition-colors inline-flex items-center">
-                    <i class="fab fa-deezer mr-2"></i> Import from Deezer
-                </a>
-            </div>
-        </div>
-        
-        <div class="flex-1 bg-orange-50 rounded-lg p-6 border border-orange-100 text-center">
-            <h3 class="text-xl font-semibold text-navy-800 mb-2 font-montserrat">Import a Playlist</h3>
-            <p class="text-gray-600 mb-4">Quickly create a music quiz from an existing Spotify or Deezer playlist.</p>
-            <a href="{{ url_for('generate.import_playlist') }}" class="bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded-md transition-colors inline-flex items-center">
-                <i class="fas fa-cloud-download-alt mr-2"></i> Import from Playlist
-            </a>
-        </div>
-    </div>
+    {% endif %}
 </div>
 {% endblock %}
