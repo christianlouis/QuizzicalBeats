@@ -549,48 +549,67 @@ def get_songs_from_spotify_playlist(playlist_id):
 @login_required
 def build_music_round():
     """Build a music round based on the selected criteria"""
+    selected_tag = None
     if request.method == 'POST':
-        round_type = request.form['round_type']
+        round_type = request.form.get('round_type', '')
+        review_context = None
         if round_type == 'Random':
-            round_criteria = 'Random'
-            songs = get_random_songs(songs_per_round)
-            return render_template('round.html', songs=songs, round_criteria=round_criteria)
+            review_context = {
+                'songs': get_random_songs(songs_per_round),
+                'round_criteria': 'Random',
+            }
 
         elif round_type == 'Decade':
-            round_criteria = 'Least Used Decade'
             songs, decade_used = get_random_songs_from_least_used_decade(songs_per_round)
-            return render_template(
-                'round.html',
-                songs=songs,
-                round_criteria=round_criteria,
-                decade=decade_used
-            )
+            review_context = {
+                'songs': songs,
+                'round_criteria': 'Least Used Decade',
+                'decade': decade_used,
+            }
 
         elif round_type == 'Genre':
-            round_criteria = 'Least Used Genre'
             songs, genre_used = get_random_songs_from_least_used_genre(songs_per_round)
-            return render_template(
-                'round.html',
-                songs=songs,
-                round_criteria=round_criteria,
-                genre=genre_used
-            )
+            review_context = {
+                'songs': songs,
+                'round_criteria': 'Least Used Genre',
+                'genre': genre_used,
+            }
 
         elif round_type == 'Tag':
             tag_name = _normalize_tag_name(request.form.get('tag_name'))
             if tag_name:
-                round_criteria = f'Tag: {tag_name}'
-                songs = get_songs_by_tag(tag_name, songs_per_round)
+                selected_tag = tag_name
+                review_context = {
+                    'songs': get_songs_by_tag(tag_name, songs_per_round),
+                    'round_criteria': f'Tag: {tag_name}',
+                    'tag': tag_name,
+                }
+            else:
+                flash('Choose a tag first, then pick the tag round.', 'error')
+
+        if review_context is not None:
+            if review_context['songs']:
                 return render_template(
                     'round.html',
-                    songs=songs,
-                    round_criteria=round_criteria,
-                    tag=tag_name
+                    reroll_type=round_type,
+                    round_name=(request.form.get('round_name') or '').strip(),
+                    **review_context,
                 )
+            # No dead end: an empty pick goes back to the chooser with a reason.
+            flash(
+                'No songs matched that pick. Try another way or add more songs to your library.',
+                'error',
+            )
 
     # Pass tag choices to the template for selection
     tags = get_all_tags()
-    return render_template('build_music_round.html', tags=tags)
+    return render_template(
+        'build_music_round.html',
+        tags=tags,
+        selected_tag=selected_tag,
+        song_count=Song.query.count(),
+        songs_needed=songs_per_round,
+    )
 
 @generate_bp.route('/import-playlist', methods=['GET', 'POST'])
 @login_required
@@ -906,5 +925,7 @@ def save_round():
 
     db.session.commit()
 
-    # redirect back to the rounds page
-    return redirect(url_for('rounds.rounds_list'))
+    # Straight to the goal: the saved round is where the MP3 and the answer
+    # sheet are created, so land there instead of on the list.
+    flash('Round saved. Next: create the MP3 and the answer sheet.', 'success')
+    return redirect(url_for('rounds.round_detail', round_id=new_round.id))
