@@ -11,7 +11,7 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&family=Open+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Text&display=swap" rel="stylesheet">
     <!-- Tailwind CSS via CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Custom Tailwind Configuration -->
@@ -19,37 +19,53 @@
         tailwind.config = {
             theme: {
                 extend: {
+                    // One look with KaufDeinQuiz and LeagueLedger (docs/ux-principles.md,
+                    // values from quizarium/design-tokens). The class names stay
+                    // (navy = brand, orange = main action, teal = links and info) so
+                    // every template picks up the shared look without being touched.
                     colors: {
                         'navy': {
-                            50: '#e7e8f4',
-                            100: '#c3c5e3',
-                            200: '#9b9fd1',
-                            300: '#7379bf',
-                            400: '#555cb2',
-                            500: '#3640a5',
-                            600: '#2e379e',
-                            700: '#242c8f',
-                            800: '#1A237E', // Deep Navy Blue (primary)
-                            900: '#0b0e59',
+                            50: '#eef3f0',
+                            100: '#d9e4de',
+                            200: '#b3c9bd',
+                            300: '#8cae9d',
+                            400: '#5f8c77',
+                            500: '#3d6f59',
+                            600: '#1f5443',
+                            700: '#18483a',
+                            800: '#123c30', // Tannengruen (brand, header, headings)
+                            900: '#0b2a21',
                         },
                         'teal': {
-                            500: '#00ACC1', // Vibrant Teal (accent)
-                            600: '#0097a7',
-                            700: '#00838f',
+                            50: '#eaf5f9',
+                            100: '#d2eaf3',
+                            200: '#a9d6e7',
+                            300: '#74bcd6',
+                            500: '#007caa', // Info blue (links, secondary actions)
+                            600: '#006a92',
+                            700: '#005a7c',
+                            800: '#004a66',
+                            900: '#003a50',
                         },
                         'orange': {
-                            500: '#FF7043', // Bright Orange (CTA)
-                            600: '#f4511e',
-                            700: '#e64a19',
+                            50: '#fdf6e7',  // yellow tints: highlight for "this is next"
+                            100: '#fbecc8',
+                            200: '#f8dc9c',
+                            300: '#f5c067', // Gelb (accent, used sparingly)
+                            500: '#123c30', // main action = Tannengruen, filled
+                            600: '#0b2a21',
+                            700: '#9c3d2b', // Rostrot (second accent, warning text)
+                            800: '#8a3925',
+                            900: '#6e2c1c',
                         },
                         'gray': {
-                            100: '#F5F5F5', // Light Gray (background)
+                            100: '#faf6e9', // Papier (page background)
                             800: '#212121', // Dark Gray (text)
                         },
                     },
                     fontFamily: {
-                        'montserrat': ['Montserrat', 'sans-serif'],
-                        'opensans': ['Open Sans', 'sans-serif'],
+                        'montserrat': ['"DM Serif Text"', 'Georgia', 'serif'],   // headings
+                        'opensans': ['"DM Sans"', 'system-ui', 'sans-serif'], // everything else
                     },
                 }
             }
@@ -61,7 +77,12 @@
     <style type="text/tailwindcss">
         @layer base {
             html {
-                font-family: 'Open Sans', sans-serif;
+                font-family: 'DM Sans', system-ui, sans-serif;
+            }
+
+            /* DM Serif Text has one weight; never let the browser fake a bold. */
+            .font-montserrat {
+                font-weight: 400 !important;
             }
         }
         
@@ -111,7 +132,7 @@
     {% set show_new_round = current_user.is_authenticated and request.endpoint not in ['core.index', 'generate.build_music_round'] %}
     {% macro nav_dropdown(label, icon=None) %}
     <li class="nav-dropdown group relative">
-        <button type="button" class="nav-dropdown-trigger peer flex w-full md:w-auto items-center justify-between md:justify-start text-white hover:text-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-2 md:py-1 min-h-[44px] md:min-h-0" aria-haspopup="true" aria-expanded="false">
+        <button type="button" class="nav-dropdown-trigger peer flex w-full md:w-auto items-center justify-between md:justify-start text-white hover:text-orange-300 focus:outline-none focus:ring-2 focus:ring-teal-300 rounded px-1 py-2 md:py-1 min-h-[44px] md:min-h-0" aria-haspopup="true" aria-expanded="false">
             <span>{% if icon %}<i class="{{ icon }} mr-2"></i>{% endif %}{{ label }}</span> <i class="fas fa-chevron-down ml-2 text-xs"></i>
         </button>
         <ul class="nav-dropdown-menu flex-col md:absolute bg-white text-gray-800 shadow-md py-2 rounded-md w-full md:w-56 z-20" aria-label="{{ label }} options">
@@ -135,7 +156,7 @@
                     </a>
                     <div class="flex items-center gap-2 md:hidden">
                         {% if show_new_round %}
-                        <a href="{{ url_for('generate.build_music_round') }}" aria-label="New round" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2 px-3 rounded min-h-[44px] inline-flex items-center">
+                        <a href="{{ url_for('generate.build_music_round') }}" aria-label="New round" class="bg-orange-300 hover:bg-orange-200 text-navy-900 font-semibold py-2 px-3 rounded min-h-[44px] inline-flex items-center">
                             <i class="fas fa-plus mr-1"></i> New
                         </a>
                         {% endif %}
@@ -146,8 +167,8 @@
                     <div id="navbar-menu" class="hidden md:flex w-full md:w-auto md:flex-grow flex-col md:flex-row md:items-center">
                         <ul class="flex flex-col md:flex-row md:items-center md:ml-6 md:space-x-6 mt-3 md:mt-0">
                             {% if current_user.is_authenticated %}
-                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-teal-500" href="{{ url_for('rounds.rounds_list') }}">Rounds</a></li>
-                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-teal-500" href="{{ url_for('core.view_songs') }}">Songs</a></li>
+                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-orange-300" href="{{ url_for('rounds.rounds_list') }}">Rounds</a></li>
+                                <li><a class="flex items-center min-h-[44px] md:min-h-0 px-1 text-white hover:text-orange-300" href="{{ url_for('core.view_songs') }}">Songs</a></li>
                                 {% call nav_dropdown('Add songs') %}
                                     {{ nav_heading('Spotify') }}
                                     {{ nav_item('core.search', 'Search', 'fab fa-spotify') }}
@@ -186,11 +207,11 @@
                             {% if current_user.is_authenticated %}
                             <div class="flex items-center justify-between md:justify-start md:space-x-4">
                                 {% if show_new_round %}
-                                <a href="{{ url_for('generate.build_music_round') }}" class="hidden md:inline-flex items-center bg-orange-500 hover:bg-orange-600 text-white font-semibold py-1.5 px-3 rounded">
+                                <a href="{{ url_for('generate.build_music_round') }}" class="hidden md:inline-flex items-center bg-orange-300 hover:bg-orange-200 text-navy-900 font-semibold py-1.5 px-3 rounded">
                                     <i class="fas fa-plus mr-1"></i> New round
                                 </a>
                                 {% endif %}
-                                <a href="{{ url_for('users.profile') }}" class="text-white hover:text-teal-500 flex items-center min-h-[44px] md:min-h-0" title="Profile and connected accounts">
+                                <a href="{{ url_for('users.profile') }}" class="text-white hover:text-orange-300 flex items-center min-h-[44px] md:min-h-0" title="Profile and connected accounts">
                                     <i class="fas fa-user-circle mr-1"></i> {{ current_user.username }}
                                 </a>
                                 <a href="{{ url_for('users.logout') }}" class="text-navy-100 hover:text-white underline-offset-2 hover:underline flex items-center min-h-[44px] md:min-h-0">
@@ -199,11 +220,11 @@
                             </div>
                             {% else %}
                             <div class="flex items-center space-x-4">
-                                <a href="{{ url_for('users.login') }}" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-1.5 px-3 rounded">
+                                <a href="{{ url_for('users.login') }}" class="bg-orange-300 hover:bg-orange-200 text-navy-900 font-semibold py-1.5 px-3 rounded">
                                     Log in
                                 </a>
                                 {% if signups_allowed() %}
-                                <a href="{{ url_for('users.register') }}" class="text-white hover:text-teal-500">
+                                <a href="{{ url_for('users.register') }}" class="text-white hover:text-orange-300">
                                     Register
                                 </a>
                                 {% endif %}
@@ -238,7 +259,7 @@
 
     <footer class="bg-navy-800 text-white py-4 mt-auto">
         <div class="container mx-auto px-4 text-center">
-            <p>© 2026 Quizzical Beats | <span class="text-teal-500">{{ get_version_str() }}</span></p>
+            <p>© 2026 Quizzical Beats | <span class="text-navy-200">{{ get_version_str() }}</span></p>
         </div>
     </footer>
 
