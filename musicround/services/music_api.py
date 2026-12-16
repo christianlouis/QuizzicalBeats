@@ -25,7 +25,11 @@ from typing import Any
 
 from flask import current_app
 
-from musicround.helpers.storage_health import require_round_artifact_storage, round_mp3_path
+from musicround.helpers.storage_health import (
+    require_round_artifact_storage,
+    round_mp3_path,
+    round_pdf_path,
+)
 from musicround.models import Round, RoundPlaylist, Song, db
 from musicround.services import automation
 from musicround.services.automation import AutomationError
@@ -436,9 +440,12 @@ def start_round_audio(round_id: int, *, force: bool = False) -> dict[str, Any]:
             return {"round_id": round_id, "status": "generating"}
     user_id = _mp3_producer_id()
     try:
-        # Creates the mp3/ and pdf/ cache folders a fresh pod does not have yet.
+        # Creates the mp3/ and pdf/ folders a fresh pod does not have yet (with the S3 backend
+        # these are the render cache folders below ROUND_ARTIFACT_CACHE_DIR).
         require_round_artifact_storage(include_mp3=True, include_pdf=True, create=True)
-    except RuntimeError as exc:
+        for kind_path in (path, round_pdf_path(round_id)):
+            os.makedirs(os.path.dirname(kind_path), exist_ok=True)
+    except (RuntimeError, OSError) as exc:
         raise MusicApiError("Round artifact storage is not available.", code="storage_unavailable",
                             status=503) from exc
     with _AUDIO_LOCK:
