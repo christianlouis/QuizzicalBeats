@@ -2205,11 +2205,13 @@ class TestRoundEmailRoute:
                 'data': b'%PDF',
                 'filename': f'round_{round_id}.pdf',
                 'mimetype': 'application/pdf',
+                'url': f'http://localhost/rounds/download/pdf/round_{round_id}',
             },
             {
                 'data': b'ID3 test mp3',
                 'filename': f'round_{round_id}.mp3',
                 'mimetype': 'audio/mpeg',
+                'url': f'http://localhost/rounds/download/mp3/round_{round_id}',
             },
         ]
 

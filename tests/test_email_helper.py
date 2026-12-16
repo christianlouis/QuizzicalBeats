@@ -199,3 +199,39 @@ def test_verify_email_delivery_requires_recipient_when_sending(app):
     assert result['sent'] is False
     assert 'recipient' in result['missing']
     assert 'secret' not in str(result).lower()
+
+
+def test_send_email_links_attachments_that_exceed_the_size_limit(app, monkeypatch):
+    """A 20 MB round MP3 must not break the mail: it goes out as a link."""
+    _configure_mail(app, use_tls=True)
+    app.config['MAIL_MAX_ATTACHMENT_BYTES'] = 1000
+    FakeSmtpServer.instances = []
+    monkeypatch.setattr('musicround.helpers.email_helper.smtplib.SMTP', FakeSmtpServer)
+
+    success, _message = send_email('to@example.test', 'Round', 'Body', [
+        {'data': b'p' * 200, 'filename': 'round_1.pdf', 'mimetype': 'application/pdf',
+         'url': 'https://qb.example.test/rounds/download/pdf/round_1'},
+        {'data': b'm' * 5000, 'filename': 'round_1.mp3', 'mimetype': 'audio/mpeg',
+         'url': 'https://qb.example.test/rounds/download/mp3/round_1'},
+    ])
+
+    assert success is True
+    message = FakeSmtpServer.instances[0].sendmail_args[2]
+    assert 'filename=round_1.pdf' in message
+    assert 'filename=round_1.mp3' not in message
+    assert 'https://qb.example.test/rounds/download/mp3/round_1' in message
+
+
+def test_send_email_refuses_oversized_attachment_without_link(app, monkeypatch):
+    _configure_mail(app, use_tls=True)
+    app.config['MAIL_MAX_ATTACHMENT_BYTES'] = 1000
+    FakeSmtpServer.instances = []
+    monkeypatch.setattr('musicround.helpers.email_helper.smtplib.SMTP', FakeSmtpServer)
+
+    success, message = send_email('to@example.test', 'Round', 'Body', [
+        {'data': b'm' * 5000, 'filename': 'round_1.mp3', 'mimetype': 'audio/mpeg'},
+    ])
+
+    assert success is False
+    assert 'round_1.mp3' in message
+    assert FakeSmtpServer.instances == []

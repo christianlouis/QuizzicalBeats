@@ -175,6 +175,10 @@ class Config:
     # Reverse proxy settings
     USE_HTTPS = os.getenv("USE_HTTPS", "False") == "True"  # Force HTTPS URL generation
     PREFERRED_URL_SCHEME = os.getenv("PREFERRED_URL_SCHEME", 'https' if USE_HTTPS else 'http')
+    # Public base URL for links in mails sent outside a request (cron jobs).
+    PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL")
+    # Raw attachment budget per mail; larger files go out as a download link.
+    MAIL_MAX_ATTACHMENT_BYTES = int(os.getenv("MAIL_MAX_ATTACHMENT_BYTES", str(7 * 1024 * 1024)))
 
     # Session and remember-cookie security defaults
     SESSION_COOKIE_SECURE = USE_HTTPS

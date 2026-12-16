@@ -2325,11 +2325,13 @@ def send_email(round_id):
                     'data': pdf_data,
                     'filename': f'round_{round_id}.pdf',
                     'mimetype': 'application/pdf',
+                    'url': url_for('rounds.download_pdf', round_id=round_id, _external=True),
                 },
                 {
                     'data': mp3_file.read(),
                     'filename': f'round_{round_id}.mp3',
                     'mimetype': 'audio/mpeg',
+                    'url': url_for('rounds.download_mp3', round_id=round_id, _external=True),
                 },
             ]
 
