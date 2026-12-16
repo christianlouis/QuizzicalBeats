@@ -127,9 +127,10 @@
                                 <span class="song-index">{{ loop.index }}</span>
                                 <span class="cursor-move ml-2 text-gray-400 handle"><i class="fas fa-grip-lines"></i></span>
                             </td>
-                            <td class="px-4 py-3"><img src="{{ song.cover_url }}" alt="{{ song.title }}" class="w-16 h-16 object-cover rounded-md shadow-sm"></td>
-                            <td class="px-4 py-3 font-medium">{{ song.title }}</td>
-                            <td class="px-4 py-3">{{ song.artist }}</td>
+                            {% set song_url = url_for('songs.song_page', song_id=song.id, round=round.id) %}
+                            <td class="px-4 py-3"><a href="{{ song_url }}" class="song-link block" tabindex="-1" aria-hidden="true"><img src="{{ song.cover_url }}" alt="" class="w-16 h-16 object-cover rounded-md shadow-sm hover:opacity-80"></a></td>
+                            <td class="px-4 py-3 font-medium"><a href="{{ song_url }}" class="song-link text-navy-800 hover:text-teal-700 hover:underline" title="Open and edit {{ song.title }}">{{ song.title }}</a></td>
+                            <td class="px-4 py-3"><a href="{{ song_url }}" class="song-link text-gray-800 hover:text-teal-700 hover:underline" tabindex="-1">{{ song.artist }}</a></td>
                             <td class="px-4 py-3">{{ song.year }}</td>
                             <td class="px-4 py-3">{{ song.genre }}</td>
                             <td class="px-4 py-3">
@@ -987,6 +988,8 @@
             toast.style.transform = 'translateX(100%)';
         }
 
+        const songPageBase = {{ url_for('songs.song_page', song_id=0)[:-1]|tojson }};
+
         function escapeHtml(value) {
             return String(value ?? '').replace(/[&<>"']/g, function(character) {
                 return {
@@ -1233,17 +1236,18 @@
             newRow.id = 'song-' + songData.id;
             newRow.className = 'hover:bg-gray-50 song-row';
             newRow.setAttribute('data-id', songData.id);
+            const songUrl = `${songPageBase}${encodeURIComponent(songData.id)}?round={{ round.id }}`;
             
             newRow.innerHTML = `
                 <td class="px-4 py-3 font-medium">
                     <span class="song-index">${nextIndex}</span>
                     <span class="cursor-move ml-2 text-gray-400 handle"><i class="fas fa-grip-lines"></i></span>
                 </td>
-                <td class="px-4 py-3"><img src="${songData.cover}" alt="${songData.title}" class="w-16 h-16 object-cover rounded-md shadow-sm"></td>
-                <td class="px-4 py-3 font-medium">${songData.title}</td>
-                <td class="px-4 py-3">${songData.artist}</td>
-                <td class="px-4 py-3">${songData.year}</td>
-                <td class="px-4 py-3">${songData.genre}</td>
+                <td class="px-4 py-3"><a href="${songUrl}" class="song-link block" tabindex="-1" aria-hidden="true"><img src="${escapeHtml(songData.cover)}" alt="" class="w-16 h-16 object-cover rounded-md shadow-sm hover:opacity-80"></a></td>
+                <td class="px-4 py-3 font-medium"><a href="${songUrl}" class="song-link text-navy-800 hover:text-teal-700 hover:underline" title="Open and edit ${escapeHtml(songData.title)}">${escapeHtml(songData.title)}</a></td>
+                <td class="px-4 py-3"><a href="${songUrl}" class="song-link text-gray-800 hover:text-teal-700 hover:underline" tabindex="-1">${escapeHtml(songData.artist)}</a></td>
+                <td class="px-4 py-3">${escapeHtml(songData.year)}</td>
+                <td class="px-4 py-3">${escapeHtml(songData.genre)}</td>
                 <td class="px-4 py-3">${renderRoundPreviewCell(songData.preview, songData.title, songData.artist)}</td>
                 <td class="px-4 py-3">
                     <button type="button" class="remove-song inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-red-500 hover:bg-red-50 hover:text-red-700" data-id="${songData.id}" aria-label="Remove ${escapeHtml(songData.title)} by ${escapeHtml(songData.artist)} from this round" title="Remove ${escapeHtml(songData.title)} by ${escapeHtml(songData.artist)}">
