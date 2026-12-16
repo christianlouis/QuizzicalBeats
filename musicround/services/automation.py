@@ -8680,15 +8680,21 @@ def email_round(
                 "url": _round_download_url("download_pdf", round_id),
             }
         )
+    from musicround.helpers import mp3_variants
+    from musicround.helpers.email_helper import mail_attachment_budget
+
     with open(assets["mp3"]["path"], "rb") as mp3_file:
-        attachments.append(
-            {
-                "data": mp3_file.read(),
-                "filename": f"round_{round_id}.mp3",
-                "mimetype": "audio/mpeg",
-                "url": _round_download_url("download_mp3", round_id),
-            }
-        )
+        master_bytes = mp3_file.read()
+    mp3_kbps, mp3_bytes = mp3_variants.best_for_budget(
+        round_id, mail_attachment_budget() - len(attachments[0]["data"]), master=master_bytes)
+    attachments.append(
+        {
+            "data": mp3_bytes,
+            "filename": f"round_{round_id}.mp3" if mp3_kbps == 320 else f"round_{round_id}_{mp3_kbps}k.mp3",
+            "mimetype": "audio/mpeg",
+            "url": _round_download_url("download_mp3", round_id),
+        }
+    )
 
     success, message = send_email(target, email_subject, email_body, attachments)
     if record_export:

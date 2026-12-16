@@ -111,6 +111,11 @@ def send_user_invite_email(recipient, invite_url, invited_by=None, expires_at=No
 DEFAULT_MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024
 
 
+def mail_attachment_budget():
+    """Raw attachment bytes that fit into one mail (see MAIL_MAX_ATTACHMENT_BYTES)."""
+    return int(current_app.config.get("MAIL_MAX_ATTACHMENT_BYTES") or DEFAULT_MAX_ATTACHMENT_BYTES)
+
+
 def split_attachments_for_size(attachments, max_bytes=None):
     """Split attachments into ``(attached, linked, missing)`` under a raw size budget.
 
@@ -122,7 +127,7 @@ def split_attachments_for_size(attachments, max_bytes=None):
     if not attachments:
         return [], [], []
     if max_bytes is None:
-        max_bytes = int(current_app.config.get("MAIL_MAX_ATTACHMENT_BYTES") or DEFAULT_MAX_ATTACHMENT_BYTES)
+        max_bytes = mail_attachment_budget()
     attached, linked, missing = [], [], []
     used = 0
     for attachment in sorted(attachments, key=lambda item: len(item["data"])):
