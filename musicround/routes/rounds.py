@@ -28,7 +28,8 @@ from musicround.helpers.auth_helpers import oauth
 from musicround.helpers.deezer_account import get_current_user_deezer_account
 from musicround.helpers.playlist_providers import PlaylistProviderError
 from musicround.helpers.spotify_helper import get_current_user_spotify_token
-from musicround.helpers.email_helper import send_email as send_quiz_email
+from musicround.helpers.email_helper import send_email as send_quiz_email, mail_attachment_budget
+from musicround.helpers import mp3_variants
 from musicround.helpers.paths import app_data_path
 from musicround.helpers.audio_store import persist_audio_file, restore_audio_file, restore_data_audio
 from musicround.helpers import round_notifications
@@ -1894,7 +1895,14 @@ def round_mp3(round_id):
             # The S3 backend uses this ephemeral path only for rendering. Persist
             # the generated asset through the backend before reporting success.
             with open(mp3_file_path, "rb") as mp3_file:
-                round_artifact_store().write_bytes("mp3", round_id, mp3_file.read())
+                master_bytes = mp3_file.read()
+                round_artifact_store().write_bytes("mp3", round_id, master_bytes)
+            # Smaller copies for mail delivery (192k/128k); a failure here must
+            # not fail the round, the mail path rebuilds missing copies.
+            try:
+                mp3_variants.build_variants(round_id, master_bytes)
+            except Exception:
+                current_app.logger.warning("Could not build MP3 copies for round %s", round_id, exc_info=True)
             current_app.logger.info(f"MP3 file successfully generated at: {mp3_file_path}")
             
             # Update the round object to indicate MP3 has been generated and update timestamp
@@ -2320,20 +2328,23 @@ def send_email(round_id):
 
     try:
         with open(mp3_file_path, 'rb') as mp3_file:
-            attachments = [
-                {
-                    'data': pdf_data,
-                    'filename': f'round_{round_id}.pdf',
-                    'mimetype': 'application/pdf',
-                    'url': url_for('rounds.download_pdf', round_id=round_id, _external=True),
-                },
-                {
-                    'data': mp3_file.read(),
-                    'filename': f'round_{round_id}.mp3',
-                    'mimetype': 'audio/mpeg',
-                    'url': url_for('rounds.download_mp3', round_id=round_id, _external=True),
-                },
-            ]
+            master_bytes = mp3_file.read()
+        mp3_kbps, mp3_bytes = mp3_variants.best_for_budget(
+            round_id, mail_attachment_budget() - len(pdf_data), master=master_bytes)
+        attachments = [
+            {
+                'data': pdf_data,
+                'filename': f'round_{round_id}.pdf',
+                'mimetype': 'application/pdf',
+                'url': url_for('rounds.download_pdf', round_id=round_id, _external=True),
+            },
+            {
+                'data': mp3_bytes,
+                'filename': f'round_{round_id}.mp3' if mp3_kbps == 320 else f'round_{round_id}_{mp3_kbps}k.mp3',
+                'mimetype': 'audio/mpeg',
+                'url': url_for('rounds.download_mp3', round_id=round_id, _external=True),
+            },
+        ]
 
         success, message = send_quiz_email(
             mail_recipient,
