@@ -44,7 +44,7 @@ Authorization: Bearer <token>
 | Scope | Endpoints |
 | --- | --- |
 | `songs:read` | `GET /songs`, `GET /catalog`, `GET /rounds/{id}`, `GET /rounds/{id}/playlist` |
-| `rounds:write` | `POST /rounds` |
+| `rounds:write` | `POST /rounds`, `POST /rounds/{id}/audio` |
 | `audio:read` | `GET /rounds/{id}/audio` (own use only) |
 
 Configure tokens with environment variables:
@@ -230,7 +230,18 @@ let a client build its own playlist.
 Returns `audio/mpeg` with `Cache-Control: private, no-store`. Requires either a
 logged-in Quizzical Beats user who can see the round, or a token with the
 `audio:read` scope. Metadata tokens never unlock audio. `404 not_found` until the MP3 has been
-generated (`audio_available` in `MusicRound`).
+generated (`audio_available` in `MusicRound`), `409 generating` while an API-started render runs,
+`502 generation_failed` (with the reason in the message) when the last API-started render failed.
+
+### `POST /api/v1/rounds/{id}/audio` — generate the snippet MP3
+
+Rounds built through the API get no MP3 by themselves. This call starts the render in the
+background and answers `202 {"status": "generating"}` at once (or `200 {"status": "ready"}` when the
+MP3 already exists; body `{"force": true}` renders again). Poll `GET /rounds/{id}/audio` until it
+returns the file. A second POST while a render runs does not start another one. Needs
+`rounds:write`. The intro/outro voice is that of the account in `MUSIC_API_MP3_USER_ID`, otherwise
+of the first admin. Render state lives in the web process: with several workers a GET may answer
+`404` instead of `409`, so clients treat 404, 409 and 425 alike as "not ready yet".
 
 ## MCP parity
 
