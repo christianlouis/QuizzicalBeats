@@ -124,3 +124,19 @@ def test_far_off_duration_is_rejected():
     candidate = _result(trackTimeMillis=225000)
     assert score_candidate(candidate, artist='a-ha', title='Take On Me', duration_ms=225000 + 31000) is None
     assert score_candidate(candidate, artist='a-ha', title='Take On Me', duration_ms=225000 + 20000) is not None
+
+
+def test_remix_ep_and_extended_mix_are_rejected():
+    """Kelly Clarkson "Underneath the Tree" matched a remix EP (Rover round, 2026-12-16)."""
+    from musicround.helpers.apple_previews import score_candidate
+
+    remix = {
+        "kind": "song",
+        "previewUrl": "https://audio-ssl.itunes.apple.com/x.m4a",
+        "trackName": "Underneath the Tree (Cutmore Christmas Sleigh Ride Extended Mix)",
+        "artistName": "Kelly Clarkson",
+        "collectionName": "Underneath the Tree (Remixes) - EP",
+    }
+    original = dict(remix, trackName="Underneath the Tree", collectionName="Wrapped In Red")
+    assert score_candidate(remix, artist="Kelly Clarkson", title="Underneath the Tree") is None
+    assert score_candidate(original, artist="Kelly Clarkson", title="Underneath the Tree") is not None
