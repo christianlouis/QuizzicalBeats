@@ -1,4 +1,5 @@
 """Tests for the 192k/128k copies of round MP3s used for mail delivery."""
+import json
 import shutil
 import subprocess
 
@@ -45,3 +46,23 @@ def test_missing_copy_is_rebuilt_on_demand(app, master):
     assert mp3_variants._load_variant(8, 192) is None
     data = mp3_variants.variant_bytes(8, 192, master=master)
     assert data and mp3_variants._load_variant(8, 192) == data
+
+
+@pytest.mark.skipif(shutil.which("ffprobe") is None, reason="ffprobe not installed")
+def test_ipad_copy_is_one_complete_aac_lc_track(master, tmp_path):
+    """Verify the real FFmpeg output, including play time and fast-start layout."""
+    data = mp3_variants.m4a_bytes(master)
+    path = tmp_path / "round.m4a"
+    path.write_bytes(data)
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+        check=True, capture_output=True,
+    )
+    info = json.loads(result.stdout)
+    track, = info["streams"]
+    assert track["codec_name"] == "aac"
+    assert track["profile"] == "LC"
+    assert track["sample_rate"] == "44100"
+    assert track["channels"] == 2
+    assert float(track["duration"]) == pytest.approx(20, abs=0.1)
+    assert data.index(b"moov") < data.index(b"mdat")

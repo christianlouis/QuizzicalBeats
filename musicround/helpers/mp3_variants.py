@@ -1,10 +1,10 @@
-"""Smaller-bitrate copies of a round MP3 (192 and 128 kbit/s) for mail delivery.
+"""Smaller MP3 copies and an iPad-friendly M4A made from a round master.
 
 The round MP3 itself is always encoded at ``ROUND_MP3_BITRATE`` (320k). Mail
 providers cap message size (Postmark: 10 MB after base64), so every generated
 round also gets 192k and 128k copies, stored next to the original, and mails
 pick the best copy that fits. Copies are built from the 320k master with
-ffmpeg; a missing copy is rebuilt on demand.
+ffmpeg. The M4A is encoded on demand and never replaces an MP3.
 """
 
 from __future__ import annotations
@@ -61,20 +61,36 @@ def _delete_variant(round_id: int, kbps: int) -> None:
         os.remove(path)
 
 
-def transcode(master: bytes, kbps: int) -> bytes:
-    """Re-encode MP3 bytes at a constant bitrate with ffmpeg/LAME."""
+def _encode(master: bytes, filename: str, options: list[str], timeout: int = 300) -> bytes:
+    """Encode the complete round using a seekable output for MP4 finalization."""
     with tempfile.TemporaryDirectory() as tmp:
         source = os.path.join(tmp, "in.mp3")
-        target = os.path.join(tmp, "out.mp3")
+        target = os.path.join(tmp, filename)
         with open(source, "wb") as handle:
             handle.write(master)
         subprocess.run(
-            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", source,
-             "-codec:a", "libmp3lame", "-b:a", f"{kbps}k", "-compression_level", "0", target],
-            check=True, timeout=300, capture_output=True,
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", source, *options, target],
+            check=True, timeout=timeout, capture_output=True,
         )
         with open(target, "rb") as handle:
             return handle.read()
+
+
+def transcode(master: bytes, kbps: int) -> bytes:
+    """Re-encode MP3 bytes at a constant bitrate with ffmpeg/LAME."""
+    return _encode(master, "out.mp3", [
+        "-codec:a", "libmp3lame", "-b:a", f"{kbps}k", "-compression_level", "0",
+    ])
+
+
+def m4a_bytes(master: bytes, kbps: int = 128) -> bytes:
+    """Encode one AAC-LC track without any artwork, chapters or song tags."""
+    options = [
+        "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-codec:a", "aac", "-profile:a", "aac_low", "-b:a", f"{kbps}k",
+        "-ar", "44100", "-ac", "2", "-movflags", "+faststart",
+    ]
+    return _encode(master, "out.m4a", options, timeout=90)
 
 
 def build_variants(round_id: int, master: bytes) -> dict[int, int]:

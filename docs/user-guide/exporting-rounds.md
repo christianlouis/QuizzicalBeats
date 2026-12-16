@@ -45,6 +45,17 @@ To export a round to your local device:
 
 ## Email Delivery
 
+For an iPad, AirDrop only the **.m4a** file. It contains the same complete
+round as the MP3, including announcements, pauses and replays. Open the file
+in **Files** and tap **Play**. If the iPad opens another app, touch and hold
+the file in Files and choose **Quick Look** if available.
+
+Manual and scheduled emails keep the PDF and the best MP3 that fits. The
+additional M4A uses AAC-LC stereo at 44.1 kHz. When it exceeds the remaining
+attachment limit, the email includes a download link that requires signing
+in and access to the round. Scheduled jobs need `PUBLIC_BASE_URL` to build
+links. If conversion fails, the usual PDF and MP3 delivery still works.
+
 Round email delivery is protected by the package quality gate. Before an email
 is sent, Quizzical Beats checks that the round has the expected number of songs,
 that preview clips are playable and within the configured length range, and that
