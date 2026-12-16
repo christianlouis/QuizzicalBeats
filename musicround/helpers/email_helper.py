@@ -108,6 +108,37 @@ def send_user_invite_email(recipient, invite_url, invited_by=None, expires_at=No
     )
 
 
+DEFAULT_MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024
+
+
+def split_attachments_for_size(attachments, max_bytes=None):
+    """Split attachments into ``(attached, linked, missing)`` under a raw size budget.
+
+    Base64 grows data by about a third, so the default budget of 7 MiB keeps a
+    message below Postmark's 10 MB limit. Small files are attached first; files
+    that do not fit are linked when they carry a ``url``, otherwise reported as
+    ``missing``.
+    """
+    if not attachments:
+        return [], [], []
+    if max_bytes is None:
+        max_bytes = int(current_app.config.get("MAIL_MAX_ATTACHMENT_BYTES") or DEFAULT_MAX_ATTACHMENT_BYTES)
+    attached, linked, missing = [], [], []
+    used = 0
+    for attachment in sorted(attachments, key=lambda item: len(item["data"])):
+        size = len(attachment["data"])
+        if used + size <= max_bytes:
+            attached.append(attachment)
+            used += size
+        elif attachment.get("url"):
+            linked.append(attachment)
+        else:
+            missing.append(attachment)
+    order = {id(item): index for index, item in enumerate(attachments)}
+    attached.sort(key=lambda item: order[id(item)])
+    return attached, linked, missing
+
+
 def send_email(recipient, subject, body_text, attachments=None):
     """
     Sends an email with optional attachments.
@@ -120,6 +151,8 @@ def send_email(recipient, subject, body_text, attachments=None):
                             - 'data': The binary data of the attachment
                             - 'filename': Filename for the attachment
                             - 'mimetype': Mimetype string like 'application/pdf'
+                            - 'url': optional download link, used instead of
+                              the attachment when the mail would be too large
                             
     Returns:
         tuple: (success, message) where success is a boolean and message contains
@@ -164,6 +197,23 @@ def send_email(recipient, subject, body_text, attachments=None):
     msg['To'] = recipient
     msg['Subject'] = subject
     
+
+    # Mail providers cap the message size (Postmark: 10 MB including base64
+    # overhead). Attachments that do not fit go out as a download link instead.
+    attachments, linked, missing = split_attachments_for_size(attachments)
+    if missing:
+        names = ", ".join(attachment["filename"] for attachment in missing)
+        message = (f"The attachments are too large for email ({names}) and no download link "
+                   "is available. Download them from Quizzical Beats instead.")
+        current_app.logger.error(message)
+        return False, message
+    if linked:
+        lines = ["", "Too large to attach, download here (login required):"]
+        lines += [f"- {attachment['filename']}: {attachment['url']}" for attachment in linked]
+        body_text = body_text + "\n" + "\n".join(lines)
+        current_app.logger.info("Email to %s: %d attachment(s) sent as link because of the size limit",
+                                recipient, len(linked))
+
     # Attach text body
     msg.attach(MIMEText(body_text, 'plain'))
 

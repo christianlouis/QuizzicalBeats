@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 from werkzeug.utils import secure_filename
-from flask import current_app, has_app_context
+from flask import current_app, has_app_context, has_request_context, url_for
 from flask_login import login_user, logout_user
 from pydub import AudioSegment
 from sqlalchemy import func
@@ -8589,6 +8589,24 @@ def process_due_scheduled_round_emails(
     }
 
 
+def _round_download_url(endpoint, round_id):
+    """Absolute download link for a round artifact, or ``None`` when unknown.
+
+    Used when an attachment is too large for email. Outside a request (cron
+    jobs) the link needs ``PUBLIC_BASE_URL``.
+    """
+    try:
+        if has_request_context():
+            return url_for(f"rounds.{endpoint}", round_id=round_id, _external=True)
+        base = (current_app.config.get("PUBLIC_BASE_URL") or "").rstrip("/")
+        if base:
+            kind = "mp3" if endpoint == "download_mp3" else "pdf"
+            return f"{base}/rounds/download/{kind}/round_{round_id}"
+    except Exception:
+        current_app.logger.warning("Could not build download link for round %s", round_id, exc_info=True)
+    return None
+
+
 def email_round(
     round_id: int,
     recipient: str | None = None,
@@ -8659,6 +8677,7 @@ def email_round(
                 "data": pdf_file.read(),
                 "filename": f"round_{round_id}.pdf",
                 "mimetype": "application/pdf",
+                "url": _round_download_url("download_pdf", round_id),
             }
         )
     with open(assets["mp3"]["path"], "rb") as mp3_file:
@@ -8667,6 +8686,7 @@ def email_round(
                 "data": mp3_file.read(),
                 "filename": f"round_{round_id}.mp3",
                 "mimetype": "audio/mpeg",
+                "url": _round_download_url("download_mp3", round_id),
             }
         )
 
