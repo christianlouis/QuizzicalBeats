@@ -331,3 +331,72 @@ def test_read_token_reads_catalog_but_cannot_write_or_fetch_audio(client, app, c
     app.config['MUSIC_API_AUDIO_TOKEN'] = AUDIO_TOKEN
     audio = client.get(f'/api/v1/rounds/{rnd.id}/audio', headers=headers)
     assert audio.status_code == 403
+
+
+def test_post_audio_starts_generation_and_get_reports_progress(client, app, catalog, monkeypatch):
+    from musicround.services import automation
+
+    admin = User(username='admin', email='admin@example.test', is_admin=True)
+    admin.password = TEST_PASSWORD
+    db.session.add(admin)
+    db.session.commit()
+    rnd = catalog['sent']
+    app.config['MUSIC_API_AUDIO_TOKEN'] = AUDIO_TOKEN
+    audio_headers = {'Authorization': f'Bearer {AUDIO_TOKEN}'}
+    queued = []
+    monkeypatch.setattr(music_api, '_run_in_background', lambda _app, work: queued.append(work))
+    calls = []
+
+    def fake_generate(round_id, user_id=None, force_regenerate=True):
+        calls.append((round_id, user_id))
+        return {'path': _write_mp3(app, round_id)}
+
+    monkeypatch.setattr(automation, 'generate_round_mp3', fake_generate)
+    music_api._AUDIO_GENERATING.clear()
+    music_api._AUDIO_FAILED.clear()
+
+    started = client.post(f'/api/v1/rounds/{rnd.id}/audio', headers=AUTH)
+    assert started.status_code == 202
+    assert_contract(started.json, 'AudioJob')
+    assert started.json['status'] == 'generating'
+    # A second request while it runs does not start another render.
+    assert client.post(f'/api/v1/rounds/{rnd.id}/audio', headers=AUTH).status_code == 202
+    assert len(queued) == 1
+    pending = client.get(f'/api/v1/rounds/{rnd.id}/audio', headers=audio_headers)
+    assert pending.status_code == 409
+    assert pending.json['error']['code'] == 'generating'
+
+    queued.pop()()
+    assert calls == [(rnd.id, admin.id)]
+    assert client.get(f'/api/v1/rounds/{rnd.id}/audio', headers=audio_headers).status_code == 200
+    ready = client.post(f'/api/v1/rounds/{rnd.id}/audio', headers=AUTH)
+    assert ready.status_code == 200
+    assert ready.json['status'] == 'ready'
+
+
+def test_post_audio_reports_failures_and_needs_rounds_write(client, app, catalog, monkeypatch):
+    from musicround.services import automation
+
+    admin = User(username='admin2', email='admin2@example.test', is_admin=True)
+    admin.password = TEST_PASSWORD
+    db.session.add(admin)
+    db.session.commit()
+    rnd = catalog['sent']
+    app.config.update(MUSIC_API_AUDIO_TOKEN=AUDIO_TOKEN, MUSIC_API_READ_TOKEN='read-only-secret')
+    music_api._AUDIO_GENERATING.clear()
+    music_api._AUDIO_FAILED.clear()
+    denied = client.post(f'/api/v1/rounds/{rnd.id}/audio',
+                         headers={'Authorization': 'Bearer read-only-secret'})
+    assert denied.status_code == 403
+    monkeypatch.setattr(music_api, '_run_in_background', lambda _app, work: work())
+
+    def broken(*_args, **_kwargs):
+        raise automation.AutomationError('no preview')
+
+    monkeypatch.setattr(automation, 'generate_round_mp3', broken)
+    assert client.post(f'/api/v1/rounds/{rnd.id}/audio', headers=AUTH).status_code == 202
+    failed = client.get(f'/api/v1/rounds/{rnd.id}/audio',
+                        headers={'Authorization': f'Bearer {AUDIO_TOKEN}'})
+    assert failed.status_code == 502
+    assert failed.json['error']['code'] == 'generation_failed'
+    assert client.post('/api/v1/rounds/999999/audio', headers=AUTH).status_code == 404

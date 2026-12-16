@@ -17,11 +17,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import time
 from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Any
 
-from musicround.helpers.storage_health import round_mp3_path
+from flask import current_app
+
+from musicround.helpers.storage_health import (
+    require_round_artifact_storage,
+    round_mp3_path,
+    round_pdf_path,
+)
 from musicround.models import Round, RoundPlaylist, Song, db
 from musicround.services import automation
 from musicround.services.automation import AutomationError
@@ -362,6 +370,99 @@ def round_audio_path(round_id: int) -> str:
     _round_or_404(round_id)
     path = round_mp3_path(round_id)
     if not os.path.exists(path):
+        with _AUDIO_LOCK:
+            generating = round_id in _AUDIO_GENERATING
+            failure = _AUDIO_FAILED.get(round_id)
+        if generating:
+            raise MusicApiError("The MP3 for this round is being generated.", code="generating",
+                                status=409)
+        if failure:
+            raise MusicApiError(f"MP3 generation failed: {failure}", code="generation_failed",
+                                status=502)
         raise MusicApiError("No MP3 has been generated for this round.", code="not_found",
                             status=404)
     return path
+
+
+# MP3 generation started over the API runs in a background thread of this process, because
+# rendering eight previews with announcements takes longer than a proxied request may stay open.
+_AUDIO_LOCK = threading.Lock()
+_AUDIO_GENERATING: dict[int, float] = {}
+_AUDIO_FAILED: dict[int, str] = {}
+_AUDIO_STALE_SECONDS = 15 * 60
+
+
+def _run_in_background(app, work) -> None:
+    """Run ``work`` in a daemon thread with an application context (patched in tests)."""
+    def target():
+        with app.app_context():
+            work()
+    threading.Thread(target=target, name="round-mp3-api", daemon=True).start()
+
+
+def _mp3_producer_id() -> int:
+    """Return the user whose intro/outro voice API-generated MP3s use.
+
+    ``MUSIC_API_MP3_USER_ID`` picks the account; otherwise the first admin is used.
+    """
+    from musicround.models import User
+
+    configured = current_app.config.get("MUSIC_API_MP3_USER_ID")
+    if configured:
+        try:
+            user = db.session.get(User, int(configured))
+        except (TypeError, ValueError):
+            user = None
+        if user is not None:
+            return user.id
+    admin = User.query.filter_by(is_admin=True).order_by(User.id).first()
+    if admin is None:
+        raise MusicApiError("No account is configured to produce MP3s.", code="no_producer",
+                            status=503)
+    return admin.id
+
+
+def start_round_audio(round_id: int, *, force: bool = False) -> dict[str, Any]:
+    """Start generating the snippet MP3 of a round unless it exists or is already running.
+
+    Returns ``{"round_id", "status"}`` with status ``ready`` (MP3 exists) or ``generating``.
+    Poll ``GET /rounds/{id}/audio``: 409 ``generating`` while it runs, 502
+    ``generation_failed`` after a failure, 200 with the MP3 once done.
+    """
+    _round_or_404(round_id)
+    path = round_mp3_path(round_id)
+    if not force and os.path.exists(path):
+        return {"round_id": round_id, "status": "ready"}
+    now = time.time()
+    with _AUDIO_LOCK:
+        started = _AUDIO_GENERATING.get(round_id)
+        if started and now - started < _AUDIO_STALE_SECONDS:
+            return {"round_id": round_id, "status": "generating"}
+    user_id = _mp3_producer_id()
+    try:
+        # Creates the mp3/ and pdf/ folders a fresh pod does not have yet (with the S3 backend
+        # these are the render cache folders below ROUND_ARTIFACT_CACHE_DIR).
+        require_round_artifact_storage(include_mp3=True, include_pdf=True, create=True)
+        for kind_path in (path, round_pdf_path(round_id)):
+            os.makedirs(os.path.dirname(kind_path), exist_ok=True)
+    except (RuntimeError, OSError) as exc:
+        raise MusicApiError("Round artifact storage is not available.", code="storage_unavailable",
+                            status=503) from exc
+    with _AUDIO_LOCK:
+        _AUDIO_GENERATING[round_id] = now
+        _AUDIO_FAILED.pop(round_id, None)
+
+    def work():
+        try:
+            automation.generate_round_mp3(round_id, user_id=user_id, force_regenerate=True)
+        except Exception as exc:  # noqa: BLE001 - reported to the polling client
+            current_app.logger.error("API MP3 generation for round %s failed: %s", round_id, exc)
+            with _AUDIO_LOCK:
+                _AUDIO_FAILED[round_id] = str(exc)[:300]
+        finally:
+            db.session.remove()
+            with _AUDIO_LOCK:
+                _AUDIO_GENERATING.pop(round_id, None)
+
+    _run_in_background(current_app._get_current_object(), work)
+    return {"round_id": round_id, "status": "generating"}

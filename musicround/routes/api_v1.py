@@ -188,6 +188,7 @@ def index():
             "get_round": "GET /api/v1/rounds/{id}",
             "round_playlist": "GET /api/v1/rounds/{id}/playlist",
             "round_audio": "GET /api/v1/rounds/{id}/audio (own use only)",
+            "generate_round_audio": "POST /api/v1/rounds/{id}/audio",
             "openapi": "GET /api/v1/openapi.json",
         },
     })
@@ -268,6 +269,19 @@ def get_round(round_id: int):
 def round_playlist(round_id: int):
     """Return exported streaming playlist links and per-track links."""
     return jsonify(music_api.get_round_playlist(round_id))
+
+
+@api_v1_bp.route("/rounds/<int:round_id>/audio", methods=["POST"])
+@token_required("rounds:write")
+def generate_round_audio(round_id: int):
+    """Start generating the snippet MP3 (202), or report that it exists (200)."""
+    body = request.get_json(silent=True) or {}
+    force = isinstance(body, dict) and body.get("force") is True
+    result = music_api.start_round_audio(round_id, force=force)
+    response = jsonify({"api_version": music_api.API_VERSION, **result})
+    response.status_code = 202 if result["status"] == "generating" else 200
+    response.headers["Location"] = f"/api/v1/rounds/{round_id}/audio"
+    return response
 
 
 @api_v1_bp.route("/rounds/<int:round_id>/audio", methods=["GET"])
