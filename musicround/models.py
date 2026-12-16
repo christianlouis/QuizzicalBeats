@@ -620,6 +620,38 @@ class UserInvite(db.Model):
         return f"UserInvite(id={self.id}, email='{self.email}', status='{self.status}')"
 
 
+class ApiToken(db.Model):
+    """Admin-issued bearer token for the music API (``/api/v1``) with explicit scopes.
+
+    Only a SHA-256 hash of the token is stored. The plain token is shown to the
+    admin exactly once when it is created. Scopes are stored as ``scope+scope``.
+    """
+    __tablename__ = 'api_token'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    token_prefix = db.Column(db.String(12), nullable=False)
+    scopes = db.Column(db.String(200), nullable=False, default='songs:read')
+    created_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now_naive)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+
+    created_by = db.relationship('User', foreign_keys=[created_by_id])
+
+    @property
+    def scope_list(self):
+        return [scope for scope in (self.scopes or '').split('+') if scope]
+
+    @property
+    def is_active(self):
+        return self.revoked_at is None
+
+    def __repr__(self):
+        return f"ApiToken(id={self.id}, name='{self.name}', active={self.is_active})"
+
+
 class SystemSetting(db.Model):
     __tablename__ = 'system_settings'
     id = db.Column(db.Integer, primary_key=True)

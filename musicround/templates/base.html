@@ -191,6 +191,7 @@
                                 {% if current_user.is_admin %}
                                 {% call nav_dropdown('Admin', 'fas fa-shield-alt') %}
                                     {{ nav_item('users.invites', 'Invite users', 'fas fa-user-plus') }}
+                                    {{ nav_item('users.api_tokens', 'API tokens', 'fas fa-key') }}
                                     {{ nav_item('users.system_settings', 'System settings', 'fas fa-cogs') }}
                                     {{ nav_item('users.seed_sources', 'Catalog sources', 'fas fa-chart-line') }}
                                     {{ nav_item('users.seed_candidates', 'Catalog candidates', 'fas fa-list-check') }}

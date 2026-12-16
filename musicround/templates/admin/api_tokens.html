@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+
+{% block title %}API Tokens - Quizzical Beats{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+    <div class="border-b border-gray-200 pb-6">
+        <h1 class="text-2xl font-semibold text-navy-800">API Tokens</h1>
+        <p class="mt-2 max-w-3xl text-sm text-gray-600">Tokens for the music API (<code>/api/v1</code>), e.g. for Quizarium. Each token only gets the permissions you tick. Tokens are stored as a hash; a revoked token stops working at once.</p>
+    </div>
+
+    {% if new_token %}
+    <div class="mt-6 border border-amber-300 bg-amber-50 p-4" role="status">
+        <div class="text-sm font-medium text-amber-900">New token "{{ new_api_token.name }}"</div>
+        <p class="mt-1 text-sm text-amber-800">Copy it now and store it securely (e.g. 1Password). It will not be shown again.</p>
+        <div class="mt-3 flex flex-col gap-2 sm:flex-row">
+            <input id="new-api-token" class="w-full border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-gray-800" type="text" readonly value="{{ new_token }}" onclick="this.select()">
+            <button type="button" class="bg-teal-500 px-4 py-2 text-sm font-medium text-white hover:bg-teal-600"
+                    onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('new-api-token').value)">Copy</button>
+        </div>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('users.create_api_token') }}" class="mt-6 grid gap-4 border border-gray-200 bg-white p-4 md:grid-cols-4 md:items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <div>
+            <label class="block text-sm font-medium text-gray-700" for="token-name">Name</label>
+            <input id="token-name" name="name" type="text" required maxlength="80" class="mt-1 w-full border border-gray-300 px-3 py-2 text-sm" placeholder="quizarium">
+        </div>
+        <fieldset class="md:col-span-2">
+            <legend class="block text-sm font-medium text-gray-700">Permissions</legend>
+            <div class="mt-1 flex flex-col gap-1">
+                {% for scope, label in scope_choices %}
+                <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" name="scopes" value="{{ scope }}" {% if scope == 'songs:read' %}checked{% endif %}>
+                    <code>{{ scope }}</code> <span class="text-gray-500">{{ label }}</span>
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+        <div>
+            <button type="submit" class="w-full bg-teal-500 px-4 py-2 text-sm font-medium text-white hover:bg-teal-600">Create token</button>
+        </div>
+    </form>
+
+    <div class="mt-8 overflow-x-auto border border-gray-200 bg-white">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <thead class="bg-gray-50 text-left text-xs font-medium uppercase text-gray-500">
+                <tr>
+                    <th class="px-4 py-3">Name</th>
+                    <th class="px-4 py-3">Token</th>
+                    <th class="px-4 py-3">Permissions</th>
+                    <th class="px-4 py-3">Created</th>
+                    <th class="px-4 py-3">Last used</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for token in api_tokens %}
+                <tr class="{{ '' if token.is_active else 'text-gray-400' }}">
+                    <td class="px-4 py-3 font-medium">{{ token.name }}</td>
+                    <td class="px-4 py-3 font-mono text-xs">{{ token.token_prefix }}…</td>
+                    <td class="px-4 py-3">{% for scope in token.scope_list %}<code class="mr-1">{{ scope }}</code>{% endfor %}</td>
+                    <td class="px-4 py-3">{{ token.created_at.strftime('%Y-%m-%d %H:%M') }}{% if token.created_by %} · {{ token.created_by.username }}{% endif %}</td>
+                    <td class="px-4 py-3">{{ token.last_used_at.strftime('%Y-%m-%d %H:%M') if token.last_used_at else '-' }}</td>
+                    <td class="px-4 py-3">{% if token.is_active %}<span class="inline-flex bg-green-100 px-2 py-1 text-xs font-medium text-green-800">Active</span>{% else %}<span class="inline-flex bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700">Revoked</span>{% endif %}</td>
+                    <td class="px-4 py-3 text-right">
+                        {% if token.is_active %}
+                        <form method="post" action="{{ url_for('users.revoke_api_token', token_id=token.id) }}" class="inline">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="text-sm font-medium text-red-700 hover:underline">Revoke</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500">No tokens yet. Tokens from the server environment (MUSIC_API_*) keep working and are not listed here.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="mt-2 text-xs text-gray-500">Times are UTC.</p>
+</div>
+{% endblock %}

@@ -3,6 +3,7 @@ User authentication and profile management routes
 """
 import uuid  # Add missing import
 import time  # Add missing import
+import secrets
 from functools import wraps
 from secrets import compare_digest
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from musicround.models import (
     db, User, Role, SeedSource, SeedSourceCandidate, SeedSourceRun, SystemSetting,
-    UserPreferences, DeezerAccount, UserInvite, utc_now_naive,
+    UserPreferences, DeezerAccount, UserInvite, ApiToken, utc_now_naive,
 )
 from musicround.helpers.utils import get_available_voices, is_safe_url
 from musicround.helpers.auth_helpers import oauth, find_or_create_user, update_oauth_tokens, get_google_user_info, get_authentik_user_info, get_spotify_user_info, get_oauth_redirect_uri, signups_allowed
@@ -1648,6 +1649,78 @@ def revoke_user_invite(invite_id):
     else:
         flash('Only pending invitations can be revoked.', 'warning')
     return redirect(url_for('users.invites'))
+
+
+API_TOKEN_SCOPES = (
+    ('songs:read', 'Read songs and catalog'),
+    ('rounds:write', 'Create rounds and start MP3 rendering'),
+    ('audio:read', 'Download round MP3s'),
+)
+
+
+def _api_token_list_context():
+    tokens = ApiToken.query.order_by(ApiToken.revoked_at.isnot(None), ApiToken.created_at.desc()).limit(200).all()
+    return {'api_tokens': tokens, 'scope_choices': API_TOKEN_SCOPES}
+
+
+@users_bp.route('/api-tokens', methods=['GET'])
+@login_required
+@admin_required
+def api_tokens():
+    """Admin view of music API tokens and their scopes."""
+    return render_template('admin/api_tokens.html', **_api_token_list_context())
+
+
+@users_bp.route('/api-tokens', methods=['POST'])
+@login_required
+@admin_required
+def create_api_token():
+    """Create a scoped API token; the plain token is shown exactly once."""
+    from musicround.routes.api_v1 import hash_token
+
+    name = (request.form.get('name') or '').strip()
+    allowed = {scope for scope, _label in API_TOKEN_SCOPES}
+    scopes = [scope for scope in request.form.getlist('scopes') if scope in allowed]
+    if not name or len(name) > 80:
+        flash('Give the token a name (max. 80 characters).', 'danger')
+        return render_template('admin/api_tokens.html', **_api_token_list_context()), 400
+    if not scopes:
+        flash('Pick at least one permission.', 'danger')
+        return render_template('admin/api_tokens.html', **_api_token_list_context()), 400
+
+    plain = 'qb_' + secrets.token_urlsafe(32)
+    token = ApiToken(
+        name=name,
+        token_hash=hash_token(plain),
+        token_prefix=plain[:10],
+        scopes='+'.join(scope for scope, _label in API_TOKEN_SCOPES if scope in scopes),
+        created_by_id=current_user.id,
+    )
+    db.session.add(token)
+    db.session.commit()
+    current_app.logger.info("Admin %s created API token %s (%s)", current_user.id, token.id, token.scopes)
+    flash('Token created. Copy it now: it is stored only as a hash and will not be shown again.', 'warning')
+    response = render_template('admin/api_tokens.html', new_token=plain, new_api_token=token,
+                               **_api_token_list_context())
+    return response, 201, {'Cache-Control': 'no-store'}
+
+
+@users_bp.route('/api-tokens/<int:token_id>/revoke', methods=['POST'])
+@login_required
+@admin_required
+def revoke_api_token(token_id):
+    """Revoke an API token immediately."""
+    token = db.session.get(ApiToken, token_id)
+    if token is None:
+        flash('Token not found.', 'danger')
+    elif token.revoked_at is not None:
+        flash('Token is already revoked.', 'warning')
+    else:
+        token.revoked_at = utc_now_naive()
+        db.session.commit()
+        current_app.logger.info("Admin %s revoked API token %s", current_user.id, token.id)
+        flash(f'Token "{token.name}" revoked.', 'success')
+    return redirect(url_for('users.api_tokens'))
 
 
 @users_bp.route('/backup-manager')

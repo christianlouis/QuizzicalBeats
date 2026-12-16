@@ -4,7 +4,9 @@ Contract: ``docs/developer-guide/music-api-v1.md``. Payload shapes live in
 :mod:`musicround.services.music_api`, shared with the MCP tools.
 
 Authentication: ``Authorization: Bearer <token>`` with scoped tokens
-(``songs:read``, ``rounds:write``, ``audio:read``), see :func:`configured_tokens`.
+(``songs:read``, ``rounds:write``, ``audio:read``): tokens created by an admin in
+the UI (``/users/api-tokens``, stored hashed in ``api_token``) and the env
+tokens from :func:`configured_tokens`.
 The snippet MP3 endpoint is for authenticated own use only: it needs the
 ``audio:read`` scope or a logged-in Quizzical Beats session that can see the
 round. Every principal is rate limited (``MUSIC_API_RATE_LIMIT_PER_MINUTE``)
@@ -13,13 +15,16 @@ on top of the failed-authentication throttle.
 
 from __future__ import annotations
 
+import hashlib
 import time
+from datetime import timedelta
 from functools import wraps
 from secrets import compare_digest
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_login import current_user
 
+from musicround.models import ApiToken, db, utc_now_naive
 from musicround.services import music_api
 from musicround.services.music_api import MusicApiError
 
@@ -96,12 +101,54 @@ def configured_tokens() -> list[tuple[str, str, frozenset[str]]]:
     return tokens
 
 
+def hash_token(token: str) -> str:
+    """SHA-256 hex digest used to store and look up database tokens."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+_LAST_USED_RESOLUTION = timedelta(minutes=5)
+
+
+def _database_token(provided: str):
+    """Return ``(name, scopes)`` for an active database token, else ``None``."""
+    if not provided:
+        return None
+    try:
+        token = ApiToken.query.filter_by(token_hash=hash_token(provided), revoked_at=None).first()
+    except Exception:  # table missing during a partial migration: env tokens still work
+        current_app.logger.exception("Could not look up music API token in the database")
+        db.session.rollback()
+        return None
+    if token is None:
+        return None
+    now = utc_now_naive()
+    if token.last_used_at is None or now - token.last_used_at > _LAST_USED_RESOLUTION:
+        token.last_used_at = now
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+    scopes = frozenset(scope for scope in token.scope_list if scope in SCOPES)
+    return (f"db:{token.id}:{token.name}", scopes)
+
+
+def _database_has_scope(scope: str) -> bool:
+    try:
+        return any(scope in token.scope_list
+                   for token in ApiToken.query.filter_by(revoked_at=None).all())
+    except Exception:
+        db.session.rollback()
+        return False
+
+
 def _match_token(provided: str):
     match = None
     for name, expected, scopes in configured_tokens():
         # Compare against every token so timing does not reveal which one matched.
         if provided and compare_digest(provided, expected) and match is None:
             match = (name, scopes)
+    if match is None:
+        match = _database_token(provided)
     return match
 
 
@@ -126,7 +173,8 @@ def _authenticate(scope: str, *, allow_session: bool = False):
         principal = f"session:{current_user.get_id()}"
     else:
         tokens = configured_tokens()
-        if not any(scope in scopes for _, _, scopes in tokens):
+        if (not any(scope in scopes for _, _, scopes in tokens)
+                and not _database_has_scope(scope)):
             return _error("Music API token is not configured.", "not_configured", 503)
         key = f"music-api:{_client_id()}"
         max_attempts = current_app.config.get("AUTOMATION_RATE_LIMIT_ATTEMPTS", 10)
