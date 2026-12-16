@@ -91,3 +91,14 @@ def test_unknown_scopes_are_dropped_and_non_admins_are_refused(app, client):
     bad = client.post('/users/api-tokens', data={'name': 'x', 'scopes': ['admin:all']})
     assert bad.status_code == 400
     assert ApiToken.query.count() == 0
+
+
+def test_database_token_overrides_scopes_of_same_env_secret(app, client):
+    app.config['MUSIC_API_READ_TOKEN'] = 'shared-secret'
+    headers = {'Authorization': 'Bearer shared-secret'}
+    assert client.post('/api/v1/rounds', headers=headers, json={'count': 1}).status_code in (403, 503)
+
+    db.session.add(ApiToken(name='quizarium', token_hash=api_v1.hash_token('shared-secret'),
+                            token_prefix='shared-sec', scopes='songs:read+rounds:write+audio:read'))
+    db.session.commit()
+    assert client.post('/api/v1/rounds', headers=headers, json={'count': 1}).status_code not in (401, 403, 503)

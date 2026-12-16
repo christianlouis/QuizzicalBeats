@@ -142,14 +142,15 @@ def _database_has_scope(scope: str) -> bool:
 
 
 def _match_token(provided: str):
+    # A database token wins over an env token with the same secret, so an admin
+    # can widen or narrow the scopes of an existing env secret in the UI.
+    database = _database_token(provided)
     match = None
     for name, expected, scopes in configured_tokens():
         # Compare against every token so timing does not reveal which one matched.
         if provided and compare_digest(provided, expected) and match is None:
             match = (name, scopes)
-    if match is None:
-        match = _database_token(provided)
-    return match
+    return database or match
 
 
 def _request_rate_limited(principal: str) -> bool:
