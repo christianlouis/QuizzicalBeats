@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Song page `/songs/<id>`: cover, title and artist on the round page link to it. Shows the
+  preview, the rounds with this song and, for admins, an edit form. Opened from a round it
+  offers "Back to <round>" and returns to the same row.
 - Curated evergreen artists for setlist.fm: the hourly refresh job creates weekly
   setlist.fm sources (create-only) for Rolling Stone's "100 Greatest Artists" and the
   first 100 acts of Wikipedia's best-selling artists list

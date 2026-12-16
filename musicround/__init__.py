@@ -565,6 +565,7 @@ def create_app(config=None):
     
     # Register blueprints
     from musicround.routes.core import core_bp
+    from musicround.routes.songs import songs_bp
     from musicround.routes.users import users_bp
     from musicround.routes.import_songs import import_songs_bp
     from musicround.routes.rounds import rounds_bp
@@ -579,6 +580,7 @@ def create_app(config=None):
     from musicround.routes.oauth_debug import oauth_debug_bp
     
     app.register_blueprint(core_bp)
+    app.register_blueprint(songs_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(import_songs_bp)
     app.register_blueprint(rounds_bp)

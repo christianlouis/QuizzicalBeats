@@ -1,0 +1,128 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ song.title }} · {{ song.artist }} - Quizzical Beats{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto px-4 py-8">
+    {# Page rule (docs/ux-principles): one goal per page. Here: check one song and fix it.
+       The way back goes to the round the user came from, else to the song library. #}
+    {% if back_round %}
+    <a href="{{ url_for('rounds.round_detail', round_id=back_round.id) }}#song-{{ song.id }}"
+       class="inline-flex items-center min-h-[44px] text-teal-700 hover:underline" data-back-link="round">
+        <i class="fas fa-arrow-left mr-2"></i> Back to {{ back_round.name or 'Round #' ~ back_round.id }}
+    </a>
+    {% else %}
+    <a href="{{ url_for('core.view_songs') }}"
+       class="inline-flex items-center min-h-[44px] text-teal-700 hover:underline" data-back-link="songs">
+        <i class="fas fa-arrow-left mr-2"></i> All songs
+    </a>
+    {% endif %}
+
+    <div class="flex flex-col sm:flex-row gap-6 mt-2 mb-8">
+        {% if song.cover_url %}
+        <img src="{{ song.cover_url }}" alt="Cover of {{ song.title }}"
+             class="w-40 h-40 object-cover rounded-lg shadow-md flex-shrink-0">
+        {% else %}
+        <div class="w-40 h-40 rounded-lg bg-gray-100 flex items-center justify-center text-gray-400 flex-shrink-0">
+            <i class="fas fa-music text-4xl" aria-hidden="true"></i>
+        </div>
+        {% endif %}
+        <div class="min-w-0">
+            <h1 class="text-3xl font-bold text-navy-800 font-montserrat break-words">{{ song.title }}</h1>
+            <p class="text-xl text-gray-700">{{ song.artist }}</p>
+            <p class="text-gray-600 mt-1">
+                {{ song.year or 'Year unknown' }}
+                {% if song.genre %} · {{ song.genre }}{% endif %}
+                {% if song.album_name %} · {{ song.album_name }}{% endif %}
+                · used in {{ song.used_count or 0 }} round{{ '' if (song.used_count or 0) == 1 else 's' }}
+            </p>
+            {% if song.preview_url %}
+            <audio controls preload="none" class="mt-4 w-full max-w-md" src="{{ song.preview_url }}">
+                Your browser does not support audio playback.
+            </audio>
+            {% else %}
+            <p class="mt-4 text-orange-800 font-semibold">No preview yet. Add a preview URL below, otherwise this song is silent in the MP3.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    {% macro field(name, label, value, type='text', hint=None, wide=False) -%}
+    <div class="{{ 'md:col-span-2' if wide else '' }}">
+        <label for="{{ name }}" class="block text-sm font-semibold text-gray-700 mb-1">{{ label }}</label>
+        <input type="{{ type }}" id="{{ name }}" name="{{ name }}"
+               value="{{ (form_values or {}).get(name, value if value is not none else '') }}"
+               {% if not can_edit %}readonly{% endif %}
+               {% if name in ('title', 'artist') %}required{% endif %}
+               class="w-full border border-gray-300 rounded-md py-2 px-3 min-h-[44px] text-gray-800 {{ 'bg-gray-50' if not can_edit else 'focus:outline-none focus:ring focus:border-teal-500' }}">
+        {% if hint %}<p class="text-xs text-gray-500 mt-1">{{ hint }}</p>{% endif %}
+    </div>
+    {%- endmacro %}
+
+    <section aria-labelledby="song-details-heading" class="bg-white shadow-md rounded-lg p-4 md:p-6 mb-8">
+        <h2 id="song-details-heading" class="text-xl font-semibold text-navy-800 font-montserrat mb-1">Song details</h2>
+        {% if can_edit %}
+        <p class="text-gray-600 mb-4">Changes apply to every round with this song. Leave a field empty to clear it.</p>
+        {% else %}
+        <p class="text-gray-600 mb-4">Only admins can change library songs.</p>
+        {% endif %}
+        <form id="song-edit-form" method="POST"
+              action="{{ url_for('songs.song_page', song_id=song.id, round=back_round.id if back_round else None) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {{ field('title', 'Title', song.title) }}
+                {{ field('artist', 'Artist', song.artist, hint='This is what teams score a point for.') }}
+                {{ field('year', 'Year', song.year, type='number') }}
+                {{ field('genre', 'Genre', song.genre) }}
+                {{ field('album_name', 'Album', song.album_name) }}
+                {{ field('isrc', 'ISRC', song.isrc) }}
+                {{ field('cover_url', 'Cover URL', song.cover_url, wide=True) }}
+                {{ field('preview_url', 'Preview URL (used in the MP3)', song.preview_url, wide=True) }}
+            </div>
+            <details class="mt-4">
+                <summary class="cursor-pointer min-h-[44px] flex items-center text-teal-700 font-semibold">Provider IDs and links</summary>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+                    {{ field('apple_preview_url', 'Apple preview URL', song.apple_preview_url, wide=True) }}
+                    {{ field('deezer_preview_url', 'Deezer preview URL', song.deezer_preview_url, wide=True) }}
+                    {{ field('spotify_id', 'Spotify ID', song.spotify_id) }}
+                    {{ field('deezer_id', 'Deezer ID', song.deezer_id) }}
+                </div>
+                {% if song.spotify_id %}
+                <p class="mt-3 text-sm">
+                    <a class="text-teal-700 underline" href="https://open.spotify.com/track/{{ song.spotify_id|urlencode }}" target="_blank" rel="noopener noreferrer">Open on Spotify</a>
+                </p>
+                {% endif %}
+            </details>
+            {% if can_edit %}
+            <div class="mt-6 flex flex-wrap items-center gap-3">
+                <button type="submit" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2 px-4 rounded min-h-[44px]">
+                    <i class="fas fa-save mr-2"></i> Save song
+                </button>
+                {% if back_round %}
+                <a href="{{ url_for('rounds.round_detail', round_id=back_round.id) }}#song-{{ song.id }}"
+                   class="text-gray-700 underline min-h-[44px] inline-flex items-center px-2">Cancel</a>
+                {% endif %}
+            </div>
+            {% endif %}
+        </form>
+    </section>
+
+    <section aria-labelledby="song-rounds-heading" class="bg-white shadow-md rounded-lg p-4 md:p-6">
+        <h2 id="song-rounds-heading" class="text-xl font-semibold text-navy-800 font-montserrat mb-3">Rounds with this song</h2>
+        {% if rounds %}
+        <ul class="divide-y divide-gray-200">
+            {% for r in rounds %}
+            <li>
+                <a href="{{ url_for('rounds.round_detail', round_id=r.id) }}#song-{{ song.id }}"
+                   class="flex justify-between items-center min-h-[44px] py-2 text-teal-700 hover:underline">
+                    <span>{{ r.name or 'Round #' ~ r.id }}</span>
+                    {% if r.created_at %}<span class="text-sm text-gray-500">{{ r.created_at.strftime('%d %b %Y') }}</span>{% endif %}
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-gray-600">Not in any of your rounds yet.</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}
