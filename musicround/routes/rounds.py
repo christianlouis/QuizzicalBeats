@@ -28,7 +28,8 @@ from musicround.helpers.auth_helpers import oauth
 from musicround.helpers.deezer_account import get_current_user_deezer_account
 from musicround.helpers.playlist_providers import PlaylistProviderError
 from musicround.helpers.spotify_helper import get_current_user_spotify_token
-from musicround.helpers.email_helper import send_email as send_quiz_email, mail_attachment_budget
+from musicround.helpers.email_helper import send_email as send_quiz_email
+from musicround.helpers.round_email import DEFAULT_ROUND_EMAIL_BODY, round_email_bundle
 from musicround.helpers import mp3_variants
 from musicround.helpers.paths import app_data_path
 from musicround.helpers.audio_store import persist_audio_file, restore_audio_file, restore_data_audio
@@ -1160,6 +1161,7 @@ def round_bundle_review(round_id):
         round_quality_report=round_quality_report,
         audio_scripts=audio_scripts,
         scheduled_exports=scheduled_exports,
+        default_email_body=DEFAULT_ROUND_EMAIL_BODY,
         can_produce=_can_produce_round(rnd),
         schedule_timezone=current_app.config.get('APP_TIMEZONE', 'Europe/Berlin'),
     )
@@ -1320,9 +1322,7 @@ def schedule_round_email(round_id):
 
     recipient = (request.form.get('recipient') or '').strip() or current_user.email
     subject = (request.form.get('subject') or '').strip() or (rnd.name or f'Pub Quiz Round #{round_id}')
-    body_text = (request.form.get('body_text') or '').strip() or (
-        'Attached please find the MP3 and PDF files for the quiz round.'
-    )
+    body_text = (request.form.get('body_text') or '').strip() or DEFAULT_ROUND_EMAIL_BODY
     try:
         result = automation.schedule_round_email(
             round_id=round_id,
@@ -1944,6 +1944,28 @@ def download_mp3(round_id):
         
     return send_file(mp3_file_path, as_attachment=request.args.get('inline') != '1')
 
+
+@rounds_bp.route('/download/m4a/round_<int:round_id>', methods=['GET'])
+@login_required
+def download_m4a(round_id):
+    """Download a fresh AAC-LC copy under the same access rules as the MP3."""
+    _get_visible_round_or_404(round_id)
+    store = round_artifact_store()
+    if not store.exists("mp3", round_id):
+        flash('MP3 file not found. Please generate the MP3 first.', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    try:
+        audio = mp3_variants.m4a_bytes(store.read_bytes("mp3", round_id))
+    except Exception:
+        current_app.logger.warning("Could not encode M4A for round %s", round_id, exc_info=True)
+        flash('Could not create the M4A file. Please use the MP3 instead.', 'error')
+        return redirect(url_for('rounds.round_detail', round_id=round_id))
+    return send_file(
+        BytesIO(audio), mimetype="audio/mp4", download_name=f"round_{round_id}.m4a",
+        as_attachment=True,
+    )
+
+
 @rounds_bp.route('/download/pdf/round_<int:round_id>', methods=['GET'])
 @login_required
 def download_pdf(round_id):
@@ -2207,9 +2229,7 @@ def round_pdf(round_id):
 @rounds_bp.route('/<int:round_id>/mail', methods=['POST'])
 @login_required
 def send_email(round_id):
-    """
-    Generate PDF + MP3, attach them to an email, and send via configured SMTP.
-    """
+    """Deliver the PDF, MP3 and optional M4A to the current user over SMTP."""
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
         # For AJAX requests, keep the response consistent
         if not current_user.is_authenticated:
@@ -2323,35 +2343,14 @@ def send_email(round_id):
             quality,
             recipient=mail_recipient,
             subject=round_title,
-            body_text='Attached please find the MP3 and PDF files for the quiz round.',
+            body_text=DEFAULT_ROUND_EMAIL_BODY,
         )
 
     try:
         with open(mp3_file_path, 'rb') as mp3_file:
             master_bytes = mp3_file.read()
-        mp3_kbps, mp3_bytes = mp3_variants.best_for_budget(
-            round_id, mail_attachment_budget() - len(pdf_data), master=master_bytes)
-        attachments = [
-            {
-                'data': pdf_data,
-                'filename': f'round_{round_id}.pdf',
-                'mimetype': 'application/pdf',
-                'url': url_for('rounds.download_pdf', round_id=round_id, _external=True),
-            },
-            {
-                'data': mp3_bytes,
-                'filename': f'round_{round_id}.mp3' if mp3_kbps == 320 else f'round_{round_id}_{mp3_kbps}k.mp3',
-                'mimetype': 'audio/mpeg',
-                'url': url_for('rounds.download_mp3', round_id=round_id, _external=True),
-            },
-        ]
-
-        success, message = send_quiz_email(
-            mail_recipient,
-            round_title,
-            'Attached please find the MP3 and PDF files for the quiz round.',
-            attachments,
-        )
+        body, attachments = round_email_bundle(round_id, pdf_data, master_bytes)
+        success, message = send_quiz_email(mail_recipient, round_title, body, attachments)
         if not success:
             raise RuntimeError(message)
 

@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 from werkzeug.utils import secure_filename
-from flask import current_app, has_app_context, has_request_context, url_for
+from flask import current_app, has_app_context
 from flask_login import login_user, logout_user
 from pydub import AudioSegment
 from sqlalchemy import func
@@ -43,6 +43,7 @@ from musicround.helpers.database_config import (
     postgres_env_readiness,
 )
 from musicround.helpers.email_helper import send_email
+from musicround.helpers.round_email import DEFAULT_ROUND_EMAIL_BODY, round_email_bundle
 from musicround.helpers.import_helper import ImportHelper
 from musicround.helpers import lastfm_charts
 from musicround.helpers import setlistfm
@@ -8589,24 +8590,6 @@ def process_due_scheduled_round_emails(
     }
 
 
-def _round_download_url(endpoint, round_id):
-    """Absolute download link for a round artifact, or ``None`` when unknown.
-
-    Used when an attachment is too large for email. Outside a request (cron
-    jobs) the link needs ``PUBLIC_BASE_URL``.
-    """
-    try:
-        if has_request_context():
-            return url_for(f"rounds.{endpoint}", round_id=round_id, _external=True)
-        base = (current_app.config.get("PUBLIC_BASE_URL") or "").rstrip("/")
-        if base:
-            kind = "mp3" if endpoint == "download_mp3" else "pdf"
-            return f"{base}/rounds/download/{kind}/round_{round_id}"
-    except Exception:
-        current_app.logger.warning("Could not build download link for round %s", round_id, exc_info=True)
-    return None
-
-
 def email_round(
     round_id: int,
     recipient: str | None = None,
@@ -8617,7 +8600,7 @@ def email_round(
     admin_override_user_id: int | None = None,
     review_override_reason: str | None = None,
 ) -> dict[str, Any]:
-    """Generate assets and send a round as an email attachment bundle."""
+    """Generate and email the PDF, MP3 and optional iPad copy of a round."""
     user = _find_user(user_id)
     target = recipient or user.email
     if not target:
@@ -8668,33 +8651,13 @@ def email_round(
 
     title = round_obj.name if round_obj and round_obj.name else f"Quizzical Beats Round {round_id}"
     email_subject = subject or title
-    email_body = body_text or "Attached are the MP3 and PDF files for your quiz round."
+    email_body = body_text or DEFAULT_ROUND_EMAIL_BODY
 
-    attachments = []
     with open(assets["pdf"]["path"], "rb") as pdf_file:
-        attachments.append(
-            {
-                "data": pdf_file.read(),
-                "filename": f"round_{round_id}.pdf",
-                "mimetype": "application/pdf",
-                "url": _round_download_url("download_pdf", round_id),
-            }
-        )
-    from musicround.helpers import mp3_variants
-    from musicround.helpers.email_helper import mail_attachment_budget
-
+        pdf_data = pdf_file.read()
     with open(assets["mp3"]["path"], "rb") as mp3_file:
         master_bytes = mp3_file.read()
-    mp3_kbps, mp3_bytes = mp3_variants.best_for_budget(
-        round_id, mail_attachment_budget() - len(attachments[0]["data"]), master=master_bytes)
-    attachments.append(
-        {
-            "data": mp3_bytes,
-            "filename": f"round_{round_id}.mp3" if mp3_kbps == 320 else f"round_{round_id}_{mp3_kbps}k.mp3",
-            "mimetype": "audio/mpeg",
-            "url": _round_download_url("download_mp3", round_id),
-        }
-    )
+    email_body, attachments = round_email_bundle(round_id, pdf_data, master_bytes, email_body)
 
     success, message = send_email(target, email_subject, email_body, attachments)
     if record_export:

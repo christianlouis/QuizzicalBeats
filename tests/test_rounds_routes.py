@@ -514,6 +514,7 @@ class TestRoundDetailRoute:
 
         assert response.status_code == 200
         assert b'Bundle Review' in response.data
+        assert b'Here are the files for your quiz round.' in response.data
         assert b'Bundle Review Round is ready.' in response.data
         assert b'Minor timing drift.' in response.data
         assert b'Bundle Artist - Bundle Song' in response.data
@@ -1660,6 +1661,30 @@ class TestRoundDelete:
 class TestRoundDownloadRoutes:
     """Tests for download routes."""
 
+    def test_download_m4a_requires_login_and_round_access(self, app, client):
+        """Only a viewer can request an iPad copy of the current master."""
+        _login(app, client, username='owner')
+        round_id = _create_round(app, [], owner='owner')
+        path = f'/rounds/download/m4a/round_{round_id}'
+        with open(os.path.join(app.config['ROUND_MP3_DIR'], f'round_{round_id}.mp3'), 'wb') as f:
+            f.write(b'full master')
+
+        with patch('musicround.helpers.mp3_variants.m4a_bytes', return_value=b'aac') as encode:
+            client.get('/users/logout')
+            assert client.get(path).status_code in (302, 401)
+            _login(app, client, username='other', email='other@example.test')
+            assert client.get(path).status_code == 404
+            encode.assert_not_called()
+            client.get('/users/logout')
+            _login(app, client, username='owner')
+            response = client.get(path)
+
+        encode.assert_called_once_with(b'full master')
+        assert response.status_code == 200
+        assert response.data == b'aac'
+        assert response.mimetype == 'audio/mp4'
+        assert f'filename=round_{round_id}.m4a' in response.headers['Content-Disposition']
+
     def test_download_mp3_not_found(self, app, client):
         """Test downloading MP3 for non-existent round returns appropriate response."""
         _login(app, client)
@@ -2180,6 +2205,7 @@ class TestRoundEmailRoute:
         with patch('musicround.routes.rounds.generate_pdf', return_value=b'%PDF'), \
                 patch('musicround.routes.rounds.os.path.exists', return_value=True), \
                 patch('builtins.open', mock_open(read_data=b'ID3 test mp3')), \
+                patch('musicround.helpers.mp3_variants.m4a_bytes', return_value=b'ipad'), \
                 patch(
                     'musicround.routes.rounds.automation.inspect_round_package',
                     return_value=_passing_round_quality(),
@@ -2199,7 +2225,8 @@ class TestRoundEmailRoute:
         recipient, subject, body, attachments = mock_send.call_args.args
         assert recipient == 'rounds@example.com'
         assert subject == 'Mailable Round'
-        assert 'Attached please find' in body
+        assert 'Here are the files for your quiz round.' in body
+        assert 'AirDrop' in body
         assert attachments == [
             {
                 'data': b'%PDF',
@@ -2212,6 +2239,12 @@ class TestRoundEmailRoute:
                 'filename': f'round_{round_id}.mp3',
                 'mimetype': 'audio/mpeg',
                 'url': f'http://localhost/rounds/download/mp3/round_{round_id}',
+            },
+            {
+                'data': b'ipad',
+                'filename': f'round_{round_id}.m4a',
+                'mimetype': 'audio/mp4',
+                'url': f'http://localhost/rounds/download/m4a/round_{round_id}',
             },
         ]
 

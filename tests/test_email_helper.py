@@ -1,5 +1,7 @@
 """Tests for email helper SMTP transport behavior."""
 import smtplib
+from email import message_from_string, policy
+from unittest.mock import patch
 
 from musicround.helpers.email_helper import (
     EMAIL_CONFIGURATION_ERROR,
@@ -7,6 +9,7 @@ from musicround.helpers.email_helper import (
     send_email,
     verify_email_delivery,
 )
+from musicround.helpers.round_email import round_email_bundle
 
 
 class FakeSmtpServer:
@@ -235,3 +238,53 @@ def test_send_email_refuses_oversized_attachment_without_link(app, monkeypatch):
     assert success is False
     assert 'round_1.mp3' in message
     assert FakeSmtpServer.instances == []
+
+
+def test_ipad_copy_does_not_displace_an_mp3_that_fits(app):
+    """A smaller optional attachment cannot take the MP3's place in a scheduled mail."""
+    app.config.update(MAIL_MAX_ATTACHMENT_BYTES=100, PUBLIC_BASE_URL="https://qb.example.test/")
+    with (
+        patch("musicround.helpers.round_email.has_request_context", return_value=False),
+        patch("musicround.helpers.mp3_variants.m4a_bytes", return_value=b"a" * 24),
+    ):
+        body, files = round_email_bundle(7, b"p" * 5, b"m" * 80, "Custom message")
+
+    assert [item["filename"] for item in files] == ["round_7.pdf", "round_7.mp3"]
+    assert "https://qb.example.test/rounds/download/m4a/round_7" in body
+    assert body.startswith("Custom message")
+    assert "AirDrop" in body
+
+
+def test_m4a_fits_alongside_pdf_when_mp3_is_linked(app, monkeypatch):
+    """Send only the iPad mix if even the smallest MP3 exceeds the budget."""
+    _configure_mail(app)
+    app.config.update(MAIL_MAX_ATTACHMENT_BYTES=100, PUBLIC_BASE_URL="https://qb.example.test")
+    monkeypatch.setattr("musicround.helpers.email_helper.smtplib.SMTP", FakeSmtpServer)
+    master = b"m" * 250
+    with (
+        patch("musicround.helpers.mp3_variants.best_for_budget", return_value=(128, b"s" * 100)),
+        patch("musicround.helpers.mp3_variants.m4a_bytes", return_value=b"a" * 90) as encode,
+    ):
+        body, files = round_email_bundle(7, b"p" * 10, master, "Round")
+    encode.assert_called_once_with(master, 96)
+    assert send_email("to@example.test", "Round", body, files)[0]
+    sent = message_from_string(FakeSmtpServer.instances[-1].sendmail_args[2], policy=policy.default)
+    assert "/rounds/download/mp3/round_7" in sent.get_body().get_content()
+    pdf, audio = sent.iter_attachments()
+    assert pdf.get_filename() == "round_7.pdf"
+    assert audio.get_filename() == "round_7.m4a"
+    assert audio.get_content_type() == "audio/mp4"
+    assert audio.get_payload(decode=True) == b"a" * 90
+
+
+def test_optional_m4a_failure_or_missing_link_leaves_original_mail_intact(app):
+    """Preserve existing delivery if encoding fails or an oversized M4A cannot be linked."""
+    app.config.update(MAIL_MAX_ATTACHMENT_BYTES=100, PUBLIC_BASE_URL=None)
+    with (
+        patch("musicround.helpers.round_email.has_request_context", return_value=False),
+        patch("musicround.helpers.mp3_variants.m4a_bytes", side_effect=[OSError(), b"a" * 30]),
+    ):
+        for _ in range(2):
+            body, files = round_email_bundle(7, b"p" * 10, b"m" * 80, "Body")
+            assert body == "Body"
+            assert [item["data"] for item in files] == [b"p" * 10, b"m" * 80]

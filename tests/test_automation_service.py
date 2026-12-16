@@ -2449,6 +2449,7 @@ class TestAssetInspection:
             mp3_path.write_bytes(b"mp3")
 
             with (
+                patch("musicround.helpers.mp3_variants.m4a_bytes", return_value=b"ipad"),
                 patch(
                     "musicround.services.automation.generate_round_assets",
                     return_value={"pdf": {"path": str(pdf_path)}, "mp3": {"path": str(mp3_path)}},
@@ -2460,10 +2461,16 @@ class TestAssetInspection:
                 patch(
                     "musicround.services.automation.send_email",
                     return_value=(True, "sent"),
-                ),
+                ) as send,
             ):
-                result = automation.email_round(round_id, user_id=user.id)
+                result = automation.email_round(round_id, user_id=user.id, body_text="Quiz night")
 
+            _, _, body, attachments = send.call_args.args
+            assert body.startswith("Quiz night")
+            assert "AirDrop" in body
+            assert [item["data"] for item in attachments] == [
+                pdf_path.read_bytes(), b"mp3", b"ipad"
+            ]
             assert result["success"] is True
             assert result["review_gate"]["allowed"] is True
             assert result["review_gate"]["override"] is False
