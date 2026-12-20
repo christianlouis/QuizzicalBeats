@@ -1,0 +1,52 @@
+/* Source for musicround/static/css/tailwind.css. Do not edit the output by hand:
+   run scripts/build-css.sh (the Docker image build runs it as well). */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    html {
+        font-family: 'DM Sans', system-ui, sans-serif;
+    }
+
+    /* DM Serif Text has one weight; never let the browser fake a bold. */
+    .font-montserrat {
+        font-weight: 400 !important;
+    }
+}
+
+@layer utilities {
+    .content-auto {
+        content-visibility: auto;
+    }
+
+    /* Form styling to replicate Tailwind Forms plugin behavior */
+    [type='text'], [type='email'], [type='url'], [type='password'],
+    [type='number'], [type='date'], [type='datetime-local'],
+    [type='month'], [type='search'], [type='tel'],
+    [type='time'], [type='week'], [multiple], textarea, select {
+        @apply w-full rounded-md border-gray-300 shadow-sm focus:border-teal-500 focus:ring focus:ring-teal-200 focus:ring-opacity-50;
+    }
+
+    [type='checkbox'], [type='radio'] {
+        @apply rounded border-gray-300 text-teal-600 focus:ring-teal-500;
+    }
+}
+
+@layer components {
+    .nav-dropdown-menu {
+        display: none;
+    }
+
+    .nav-dropdown.is-open .nav-dropdown-menu {
+        display: flex;
+    }
+
+    /* Hover opens menus only where a real pointer exists; on touch
+       screens a "sticky" hover would leave menus open by accident. */
+    @media (hover: hover) and (min-width: 768px) {
+        .nav-dropdown:hover .nav-dropdown-menu {
+            display: flex;
+        }
+    }
+}

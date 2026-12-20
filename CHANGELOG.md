@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Round MP3s are built in the background: "Create MP3" starts a job and the round page
+  shows its progress (`POST /rounds/<id>/mp3/start`, `GET /rounds/<id>/mp3/status`), also
+  after leaving and coming back. MP3 and M4A downloads stay on the page. Job state is kept
+  as `RoundExport` rows (`export_type='mp3'`), so every worker sees it.
+- Rounds list: search by name, theme or number, and "Duplicate" (a private copy with the
+  same songs). Internal columns (ID, type, criteria, owner) are gone.
+- Import forms take the pasted Spotify/Deezer link (share link, `spotify:` URI or ID).
+- Tailwind is built into `musicround/static/css/tailwind.css` (`scripts/build-css.sh`,
+  `tailwind.config.js`; the Docker image runs the build) instead of the CDN play script.
+
 - Song page `/songs/<id>`: cover, title and artist on the round page link to it. Shows the
   preview, the rounds with this song and, for admins, an edit form. Opened from a round it
   offers "Back to <round>" and returns to the same row.
@@ -285,6 +295,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added configurable `DATA_DIR` support for custom MP3s, backups, Spotify cache files, and authenticated data downloads.
 
 ### Fixed
+- Invited users are signed in right after registering instead of logging in again.
+- `/users/setup` now sets `is_admin` for the first user (the role alone gave no access)
+  and refuses once any admin exists, by flag or role.
+- Profile and Spotify pages: token/OAuth details and the manual token form are admin-only.
 - Fixed scheduled-email MP3 delivery so automation forces a fresh render,
   selected round-specific intro/replay/outro scripts are honored, and audio
   script changes mark existing round MP3s stale.

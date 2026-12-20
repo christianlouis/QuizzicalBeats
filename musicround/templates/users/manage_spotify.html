@@ -32,22 +32,19 @@
                     </div>
                 </div>
                 
+                {# Plain words for everyone; the raw token expiry is a developer detail. #}
+                {% set spotify_active = (current_user.spotify_token_expiry and current_user.spotify_token_expiry > now) or current_user.spotify_refresh_token %}
                 <div>
-                    <h4 class="text-md font-medium mb-2">Token Information</h4>
                     <div class="bg-white p-4 rounded-lg border border-gray-200 text-sm">
-                        <p class="flex justify-between mb-2">
-                            <span class="font-medium">Token Status:</span>
-                            <span class="{% if current_user.spotify_token_expiry and current_user.spotify_token_expiry > now %}text-green-600{% else %}text-red-600{% endif %}">
-                                {% if current_user.spotify_token_expiry and current_user.spotify_token_expiry > now %}
-                                    Valid
-                                {% else %}
-                                    Expired
-                                {% endif %}
+                        <p class="flex justify-between">
+                            <span class="font-medium">Connection:</span>
+                            <span class="{% if spotify_active %}text-green-600{% else %}text-red-600{% endif %}">
+                                {% if spotify_active %}Working{% else %}Reconnect needed{% endif %}
                             </span>
                         </p>
-                        {% if current_user.spotify_token_expiry %}
-                            <p class="flex justify-between">
-                                <span class="font-medium">Expires:</span>
+                        {% if current_user.is_admin and current_user.spotify_token_expiry %}
+                            <p class="flex justify-between mt-2 text-gray-600">
+                                <span class="font-medium">Access token expires:</span>
                                 <span>{{ current_user.spotify_token_expiry.strftime('%Y-%m-%d %H:%M:%S') }}</span>
                             </p>
                         {% endif %}

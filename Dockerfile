@@ -1,3 +1,14 @@
+# Build the static Tailwind stylesheet from the templates (no CDN script in production)
+FROM node:22-slim AS css
+WORKDIR /build
+COPY tailwind.config.js ./
+COPY musicround/ ./musicround/
+RUN npx --yes tailwindcss@3.4.17 \
+      --config tailwind.config.js \
+      --input musicround/static/css/tailwind.input.css \
+      --output musicround/static/css/tailwind.css \
+      --minify
+
 # Use an official Python runtime as a parent image
 FROM python:3.11-slim
 
@@ -17,6 +28,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy only necessary application files
 # The .dockerignore file ensures we only include what's specified
 COPY musicround/ ./musicround/
+COPY --from=css /build/musicround/static/css/tailwind.css ./musicround/static/css/tailwind.css
 COPY migrations/ ./migrations/
 COPY run_migration.py run.py wsgi.py docker-entrypoint.sh LICENSE favicon.ico .
 

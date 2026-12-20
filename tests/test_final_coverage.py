@@ -155,13 +155,13 @@ class TestDeezerRoutes:
 
         response = client.post(
             '/import-deezer-track-result',
-            data={'track_id': 'track-err'},
+            data={'track_id': '3135556'},
             follow_redirects=True,
         )
 
         body = response.get_data(as_text=True)
         assert response.status_code == 200
-        assert 'Error importing song from Deezer. Please check the Deezer ID and try again.' in body
+        assert 'Error importing song from Deezer. Please check the link and try again.' in body
         assert 'deezer-track-secret' not in body
         assert 'provider body' not in body
         assert 'traceback' not in body
@@ -181,13 +181,13 @@ class TestDeezerRoutes:
 
         response = client.post(
             '/import-deezer-playlist-result',
-            data={'playlist_id': 'playlist-err'},
+            data={'playlist_id': '908622995'},
             follow_redirects=True,
         )
 
         body = response.get_data(as_text=True)
         assert response.status_code == 200
-        assert 'Error importing playlist from Deezer. Please check the Deezer ID and try again.' in body
+        assert 'Error importing playlist from Deezer. Please check the link and try again.' in body
         assert 'deezer-playlist-secret' not in body
         assert 'provider body' not in body
         assert 'traceback' not in body
@@ -207,13 +207,13 @@ class TestDeezerRoutes:
 
         response = client.post(
             '/import-deezer-album-result',
-            data={'album_id': 'album-err'},
+            data={'album_id': '302127'},
             follow_redirects=True,
         )
 
         body = response.get_data(as_text=True)
         assert response.status_code == 200
-        assert 'Error importing album from Deezer. Please check the Deezer ID and try again.' in body
+        assert 'Error importing album from Deezer. Please check the link and try again.' in body
         assert 'deezer-album-secret' not in body
         assert 'provider body' not in body
         assert 'traceback' not in body

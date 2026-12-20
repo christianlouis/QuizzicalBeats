@@ -7,8 +7,21 @@
     <div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
             <h1 class="text-3xl font-bold text-navy-800 font-montserrat mb-1">Your rounds</h1>
-            <p class="text-gray-600">{{ pagination.total }} saved. Open one to get its MP3 and answer sheet.</p>
+            <p class="text-gray-600">
+                {% if filters.q %}{{ pagination.total }} found for &ldquo;{{ filters.q }}&rdquo;.{% else %}{{ pagination.total }} saved. Open one to get its MP3 and answer sheet.{% endif %}
+            </p>
         </div>
+        <form method="get" action="{{ url_for('rounds.rounds_list') }}" role="search" class="flex items-center gap-2 w-full sm:w-auto">
+            <label for="round-search" class="sr-only">Search rounds</label>
+            <input type="search" id="round-search" name="q" value="{{ filters.q }}" maxlength="100"
+                   placeholder="Search by name or theme"
+                   class="!w-full sm:!w-64 px-3 py-2 border border-gray-300 rounded-md min-h-[44px]">
+            <input type="hidden" name="per_page" value="{{ filters.per_page }}">
+            <button type="submit" class="bg-teal-600 hover:bg-teal-700 text-white py-2 px-4 rounded min-h-[44px]">Search</button>
+            {% if filters.q %}
+            <a href="{{ url_for('rounds.rounds_list', per_page=filters.per_page) }}" class="text-teal-700 underline whitespace-nowrap min-h-[44px] inline-flex items-center">Clear</a>
+            {% endif %}
+        </form>
     </div>
 
     <div class="bg-white shadow-md rounded-lg overflow-hidden">
@@ -16,51 +29,24 @@
             <table class="w-full table-auto">
                 <thead class="bg-gray-100 text-gray-700">
                     <tr>
-                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">ID</th>
-                        <th class="px-4 py-3 text-left font-semibold">Name</th>
-                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Owner</th>
-                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Type</th>
-                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Criteria</th>
-                        <th class="px-4 py-3 text-left font-semibold">Readiness</th>
-                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Schedule</th>
+                        <th class="px-4 py-3 text-left font-semibold">Round</th>
+                        <th class="px-4 py-3 text-left font-semibold">Files</th>
+                        <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Email</th>
                         <th class="hidden md:table-cell px-4 py-3 text-left font-semibold">Created</th>
-                        <th class="px-4 py-3 text-left font-semibold"><span class="sr-only">Open</span></th>
+                        <th class="px-4 py-3 text-right font-semibold"><span class="sr-only">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-200">
                     {% for round in rounds %}
                     <tr class="hover:bg-gray-50">
-                        <td class="hidden md:table-cell px-4 py-3">{{ round.id }}</td>
                         <td class="px-4 py-3 font-medium">
                             <a class="text-navy-800 hover:underline" href="{{ url_for('rounds.round_detail', round_id=round.id) }}">{{ round.name or 'Round #' + round.id|string }}</a>
-                            <div class="md:hidden text-xs font-normal text-gray-500">{{ round.created_at.strftime('%d %b %Y') }}</div>
-                        </td>
-                        <td class="hidden md:table-cell px-4 py-3">
-                            <div class="text-sm text-gray-700">
-                                {% if round.owner %}
-                                    {{ round.owner.username }}
-                                {% else %}
-                                    Legacy
-                                {% endif %}
+                            <div class="text-xs font-normal text-gray-500">
+                                {{ round.round_criteria_used if round.round_type != 'Random' else 'Random mix' }}
+                                {% if round.user_id != current_user.id %}· {% if round.owner %}by {{ round.owner.username }}{% else %}shared library{% endif %}{% endif %}
+                                <span class="md:hidden">· {{ round.created_at.strftime('%d %b %Y') }}</span>
                             </div>
-                            <span class="mt-1 inline-block px-2 py-0.5 text-xs font-semibold rounded-full
-                                {% if round.visibility == 'public' %}bg-green-100 text-green-800
-                                {% elif round.visibility == 'shared' %}bg-blue-100 text-blue-800
-                                {% else %}bg-gray-100 text-gray-800{% endif %}">
-                                {{ round.visibility|capitalize }}
-                            </span>
                         </td>
-                        <td class="hidden md:table-cell px-4 py-3">
-                            <span class="px-2 py-1 text-xs font-semibold rounded-full 
-                                {% if round.round_type == 'Random' %}bg-navy-100 text-navy-800
-                                {% elif round.round_type == 'Decade' %}bg-teal-100 text-teal-800
-                                {% elif round.round_type == 'Genre' %}bg-orange-100 text-orange-800
-                                {% elif round.round_type == 'Tag' %}bg-purple-100 text-purple-800
-                                {% else %}bg-gray-100 text-gray-800{% endif %}">
-                                {{ round.round_type }}
-                            </span>
-                        </td>
-                        <td class="hidden md:table-cell px-4 py-3">{{ round.round_criteria_used }}</td>
                         {% set status = round_statuses.get(round.id) %}
                         <td class="px-4 py-3">
                             <span title="{{ status.readiness.hint }}" class="whitespace-nowrap px-2 py-1 text-xs font-semibold rounded-full
@@ -70,9 +56,11 @@
                                 {% else %}bg-gray-100 text-gray-800{% endif %}">
                                 {{ status.readiness.label }}
                             </span>
+                            {% if status.readiness.color == 'red' %}
                             <div class="mt-1 text-xs text-gray-500">
                                 {{ status.readiness.resolved_song_count }}/{{ status.readiness.stored_song_count }} songs resolve
                             </div>
+                            {% endif %}
                         </td>
                         <td class="hidden md:table-cell px-4 py-3">
                             <span title="{{ status.schedule.destination or '' }}" class="px-2 py-1 text-xs font-semibold rounded-full
@@ -89,21 +77,29 @@
                                 </div>
                             {% endif %}
                         </td>
-                        <td class="hidden md:table-cell px-4 py-3 text-gray-600 text-sm">{{ round.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-                        <td class="px-4 py-3">
-                            <a href="{{ url_for('rounds.round_detail', round_id=round.id) }}" 
-                               class="inline-flex items-center min-h-[44px] md:min-h-0 bg-teal-600 hover:bg-teal-700 text-white py-1.5 px-3 rounded text-sm transition-colors">
-                                Open<span class="sr-only"> {{ round.name or 'round ' + round.id|string }}</span>
-                            </a>
+                        <td class="hidden md:table-cell px-4 py-3 text-gray-600 text-sm whitespace-nowrap">{{ round.created_at.strftime('%d %b %Y') }}</td>
+                        <td class="px-4 py-3 text-right">
+                            <form method="post" action="{{ url_for('rounds.duplicate_round', round_id=round.id) }}" class="inline">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                <button type="submit" class="inline-flex items-center min-h-[44px] md:min-h-0 text-teal-700 hover:text-teal-900 underline py-1.5 px-2 text-sm"
+                                        title="Make a new round with the same songs">
+                                    <i class="fas fa-copy mr-1" aria-hidden="true"></i>Duplicate<span class="sr-only"> {{ round.name or 'round ' + round.id|string }}</span>
+                                </button>
+                            </form>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="9" class="px-4 py-8 text-center text-gray-500">
+                        <td colspan="5" class="px-4 py-8 text-center text-gray-500">
+                            {% if filters.q %}
+                            <p class="mb-3">No rounds match &ldquo;{{ filters.q }}&rdquo;.</p>
+                            <a href="{{ url_for('rounds.rounds_list') }}" class="text-teal-700 underline">Show all rounds</a>
+                            {% else %}
                             <p class="mb-3">No rounds yet. Your first one takes about two minutes.</p>
                             <a href="{{ url_for('generate.build_music_round') }}" class="inline-block bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded transition-colors font-semibold">
                                 <i class="fas fa-music mr-1"></i> Build a music round
                             </a>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -117,7 +113,7 @@
             </div>
             <div class="flex gap-2">
                 {% if pagination.has_prev %}
-                <a href="{{ url_for('rounds.rounds_list', page=pagination.prev_num, per_page=filters.per_page) }}"
+                <a href="{{ url_for('rounds.rounds_list', page=pagination.prev_num, **query_args) }}"
                    class="bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 py-2 px-3 rounded-md text-sm transition-colors">
                     Previous
                 </a>
@@ -126,7 +122,7 @@
                 {% endif %}
 
                 {% if pagination.has_next %}
-                <a href="{{ url_for('rounds.rounds_list', page=pagination.next_num, per_page=filters.per_page) }}"
+                <a href="{{ url_for('rounds.rounds_list', page=pagination.next_num, **query_args) }}"
                    class="bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 py-2 px-3 rounded-md text-sm transition-colors">
                     Next
                 </a>
@@ -145,6 +141,7 @@
             <option value="{{ size }}" {% if filters.per_page == size %}selected{% endif %}>{{ size }}</option>
             {% endfor %}
         </select>
+        {% if filters.q %}<input type="hidden" name="q" value="{{ filters.q }}">{% endif %}
         <noscript><button type="submit" class="underline">Apply</button></noscript>
     </form>
 </div>
