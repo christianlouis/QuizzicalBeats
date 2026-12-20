@@ -105,7 +105,8 @@ def test_invited_user_registers_with_signups_disabled(app, client):
 
     response = _register(client, token, email='attacker@example.com')
     assert response.status_code == 302
-    assert '/users/login' in response.headers['Location']
+    # Signed in straight away: no second login after accepting the invitation.
+    assert '/users/login' not in response.headers['Location']
 
     user = User.query.filter_by(username='invitee').one()
     assert user.email == 'guest@example.com'  # form email is ignored

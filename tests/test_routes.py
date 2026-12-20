@@ -371,6 +371,10 @@ class TestAuthenticatedRoutes:
     def test_profile_does_not_render_manual_spotify_token(self, app, client):
         """Stored manual bearer tokens must stay hidden in profile HTML."""
         self._login(app, client)
+        # The manual token form is a developer tool shown to admins only.
+        with app.app_context():
+            User.query.filter_by(username='authtest').update({'is_admin': True})
+            db.session.commit()
         with client.session_transaction() as sess:
             sess['access_token'] = 'manual-spotify-secret-token'
             sess['bearer_token_added'] = datetime.now().timestamp()

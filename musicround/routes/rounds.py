@@ -11,6 +11,7 @@ import zipfile
 import io
 import json
 import math
+import threading
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -791,18 +792,69 @@ def rounds_list():
     """Display a paginated list of rounds."""
     page = _int_arg('page', default=1, minimum=1)
     per_page = _int_arg('per_page', default=25, minimum=1, maximum=100)
-    query = _visible_rounds_query().order_by(Round.created_at.desc(), Round.id.desc())
+    search = (request.args.get('q') or '').strip()[:100]
+    query = _visible_rounds_query()
+    if search:
+        query = query.filter(_rounds_search_clause(search))
+    query = query.order_by(Round.created_at.desc(), Round.id.desc())
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
     rounds = pagination.items
     query_args = {'per_page': per_page}
+    if search:
+        query_args['q'] = search
     return render_template(
         'rounds.html',
         rounds=rounds,
         pagination=pagination,
         query_args=query_args,
-        filters={'per_page': per_page},
+        filters={'per_page': per_page, 'q': search},
         round_statuses=_rounds_list_statuses(rounds),
     )
+
+
+def _rounds_search_clause(search):
+    """Match a search box value against round name, theme and number."""
+    escaped = search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    pattern = f'%{escaped}%'
+    clauses = [
+        Round.name.ilike(pattern, escape='\\'),
+        Round.round_criteria_used.ilike(pattern, escape='\\'),
+    ]
+    number = search.lstrip('#')
+    if number.isdigit() and len(number) < 10:
+        clauses.append(Round.id == int(number))
+    return or_(*clauses)
+
+
+@rounds_bp.route('/<int:round_id>/duplicate', methods=['POST'])
+@login_required
+def duplicate_round(round_id):
+    """Copy a visible round into a new private round of the current user.
+
+    Only the song list and theme are copied; files, sharing, schedules and
+    the public link stay with the original.
+    """
+    source = _get_visible_round_or_404(round_id)
+    base_name = source.name or f'Round #{source.id}'
+    copy = Round(
+        name=f'Copy of {base_name}'[:200],
+        user_id=current_user.id,
+        visibility='private',
+        round_type=source.round_type,
+        round_criteria_used=source.round_criteria_used,
+        songs=source.songs,
+        genre=source.genre,
+        decade=source.decade,
+        tag=source.tag,
+        created_at=datetime.utcnow(),
+    )
+    db.session.add(copy)
+    db.session.commit()
+    current_app.logger.info(
+        "User %s duplicated round %s as %s", current_user.id, source.id, copy.id
+    )
+    flash(f'Round copied as "{copy.name}". Change the songs, then create the MP3.', 'success')
+    return redirect(url_for('rounds.round_detail', round_id=copy.id))
 
 
 @rounds_bp.route('/calendar')
@@ -1930,6 +1982,156 @@ def round_mp3(round_id):
                 f"Error generating MP3 file: {e}",
                 ROUND_MP3_EXPORT_ERROR,
             )
+
+# --- Background MP3 jobs -------------------------------------------------
+# Rendering eight previews with announcements takes about a minute, longer
+# than a browser (or proxy) should wait on one request. The round page starts
+# a job and polls its status. Job state lives in RoundExport rows
+# (export_type 'mp3') so every gunicorn worker sees the same state.
+ROUND_MP3_JOB_TYPE = 'mp3'
+ROUND_MP3_JOB_RUNNING = 'processing'
+ROUND_MP3_JOB_STALE_SECONDS = 15 * 60
+ROUND_MP3_JOB_TIMEOUT_ERROR = 'Creating the MP3 took too long. Please try again.'
+_MP3_JOB_START_LOCK = threading.Lock()
+
+
+def _run_mp3_job_in_background(app, work):
+    """Run ``work`` in a daemon thread with an app context (patched in tests)."""
+    def target():
+        with app.app_context():
+            work()
+    threading.Thread(target=target, name='round-mp3-web', daemon=True).start()
+
+
+def _latest_mp3_job(round_id):
+    """Return the newest MP3 job of a round, closing it if it went stale."""
+    job = (
+        RoundExport.query
+        .filter_by(round_id=round_id, export_type=ROUND_MP3_JOB_TYPE)
+        .order_by(RoundExport.timestamp.desc(), RoundExport.id.desc())
+        # The job thread writes through its own session; never trust a cached row.
+        .execution_options(populate_existing=True)
+        .first()
+    )
+    if (
+        job is not None
+        and job.status == ROUND_MP3_JOB_RUNNING
+        and (datetime.utcnow() - job.timestamp).total_seconds() > ROUND_MP3_JOB_STALE_SECONDS
+    ):
+        job.status = 'failed'
+        job.error_message = ROUND_MP3_JOB_TIMEOUT_ERROR
+        job.processed_at = datetime.utcnow()
+        db.session.commit()
+    return job
+
+
+def _mp3_job_payload(round_obj, job):
+    """Describe the MP3 state of a round for the round page."""
+    mp3_ready = bool(round_obj.mp3_generated) and os.path.exists(round_mp3_path(round_obj.id))
+    mp3_url = url_for('rounds.download_mp3', round_id=round_obj.id)
+    m4a_url = url_for('rounds.download_m4a', round_id=round_obj.id)
+    payload = {
+        'success': True,
+        'round_id': round_obj.id,
+        'mp3_ready': mp3_ready,
+        'download_url': mp3_url if mp3_ready else None,
+        'm4a_url': m4a_url if mp3_ready else None,
+        'job_id': job.id if job else None,
+        'started_at': job.timestamp.isoformat() + 'Z' if job else None,
+        'error': None,
+    }
+    if job is not None and job.status == ROUND_MP3_JOB_RUNNING:
+        payload['status'] = 'running'
+        elapsed = (datetime.utcnow() - job.timestamp).total_seconds()
+        payload['elapsed_seconds'] = max(0, int(elapsed))
+    elif job is not None and job.status == 'failed':
+        payload['status'] = 'failed'
+        payload['error'] = job.error_message or ROUND_MP3_EXPORT_ERROR
+    elif mp3_ready:
+        payload['status'] = 'ready'
+    else:
+        payload['status'] = 'idle'
+    return payload
+
+
+@rounds_bp.route('/<int:round_id>/mp3/start', methods=['POST'])
+@login_required
+def start_round_mp3_job(round_id):
+    """Start creating the round MP3 in the background and return at once.
+
+    Poll ``GET /rounds/<id>/mp3/status`` for progress. An existing MP3 is
+    reused unless ``force`` is set; a job that is already running is joined
+    instead of starting a second one.
+    """
+    round_obj = _get_producible_round_or_404(round_id)
+    if not round_obj.song_id_list:
+        return jsonify({
+            'success': False,
+            'error': 'Round contains no songs. Please add songs before generating an MP3.',
+        }), 400
+    storage = check_round_artifact_storage(include_mp3=True, include_pdf=False)
+    if not storage['ok']:
+        return _storage_failure_response(round_id, storage)
+
+    force = _bool_form_value('force', False)
+    with _MP3_JOB_START_LOCK:
+        job = _latest_mp3_job(round_id)
+        if job is not None and job.status == ROUND_MP3_JOB_RUNNING:
+            return jsonify(_mp3_job_payload(round_obj, job)), 202
+        if not force and round_obj.mp3_generated and os.path.exists(round_mp3_path(round_id)):
+            payload = _mp3_job_payload(round_obj, None)
+            payload['status'] = 'ready'
+            return jsonify(payload)
+        job = RoundExport(
+            round_id=round_id,
+            user_id=current_user.id,
+            export_type=ROUND_MP3_JOB_TYPE,
+            status=ROUND_MP3_JOB_RUNNING,
+            timestamp=datetime.utcnow(),
+        )
+        db.session.add(job)
+        db.session.commit()
+        job_id = job.id
+        payload = _mp3_job_payload(round_obj, job)
+
+    user_id = current_user.id
+
+    def work():
+        status, error = 'success', None
+        try:
+            automation.generate_round_mp3(round_id, user_id=user_id, force_regenerate=True)
+        except AutomationError as exc:
+            # These messages are the safe, user-facing ROUND_MP3_* texts.
+            current_app.logger.error("MP3 job %s for round %s failed: %s", job_id, round_id, exc)
+            status, error = 'failed', str(exc)[:500] or ROUND_MP3_EXPORT_ERROR
+        except Exception:  # noqa: BLE001 - reported to the polling page
+            current_app.logger.exception("MP3 job %s for round %s crashed", job_id, round_id)
+            status, error = 'failed', ROUND_MP3_EXPORT_ERROR
+        try:
+            db.session.rollback()
+            finished = db.session.get(RoundExport, job_id)
+            if finished is not None:
+                finished.status = status
+                finished.error_message = error
+                finished.processed_at = datetime.utcnow()
+                db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not record the end of MP3 job %s", job_id)
+        finally:
+            db.session.remove()
+
+    _run_mp3_job_in_background(current_app._get_current_object(), work)
+    return jsonify(payload), 202
+
+
+@rounds_bp.route('/<int:round_id>/mp3/status', methods=['GET'])
+@login_required
+def round_mp3_job_status(round_id):
+    """Report whether the round MP3 is being created, ready or failed."""
+    round_obj = _get_visible_round_or_404(round_id)
+    return jsonify(_mp3_job_payload(round_obj, _latest_mp3_job(round_id)))
+
 
 @rounds_bp.route('/download/mp3/round_<int:round_id>', methods=['GET'])
 @login_required

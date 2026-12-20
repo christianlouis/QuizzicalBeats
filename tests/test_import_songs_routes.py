@@ -23,9 +23,9 @@ class FakeSpotifyClient:
     token = None
 
     def get(self, path, token=None):
-        assert path == 'tracks/spotify-track-1'
+        assert path == 'tracks/6rqhFgbbKwnb9MLmUQDhG6'
         return FakeSpotifyResponse({
-            'id': 'spotify-track-1',
+            'id': '6rqhFgbbKwnb9MLmUQDhG6',
             'name': 'Committed Track',
             'artists': [{'name': 'Reliable Artist'}],
             'album': {
@@ -83,14 +83,14 @@ class TestSpotifySongImportRoute:
             lambda *args, **kwargs: None,
         )
 
-        response = client.post('/import/song', data={'song_id': 'spotify-track-1'})
+        response = client.post('/import/song', data={'song_id': '6rqhFgbbKwnb9MLmUQDhG6'})
 
         assert response.status_code == 302
         assert response.headers['Location'].endswith('/view-songs')
 
         with app.app_context():
             db.session.remove()
-            song = Song.query.filter_by(spotify_id='spotify-track-1').one_or_none()
+            song = Song.query.filter_by(spotify_id='6rqhFgbbKwnb9MLmUQDhG6').one_or_none()
 
         assert song is not None
         assert song.title == 'Committed Track'
@@ -113,12 +113,12 @@ class TestSpotifySongImportRoute:
         monkeypatch.setattr(import_songs.oauth, 'spotify', object(), raising=False)
         monkeypatch.setattr(import_songs.ImportHelper, 'import_item', fake_import_item)
 
-        response = client.post('/import/song', data={'song_id': 'spotify-track-1'})
+        response = client.post('/import/song', data={'song_id': '6rqhFgbbKwnb9MLmUQDhG6'})
 
         assert response.status_code == 302
         assert captured['service_name'] == 'spotify'
         assert captured['item_type'] == 'track'
-        assert captured['item_id'] == 'spotify-track-1'
+        assert captured['item_id'] == '6rqhFgbbKwnb9MLmUQDhG6'
         assert captured['spotify_token'] == 'manual-token'
 
     def test_spotify_track_import_error_hides_import_details(self, app, client, monkeypatch):
@@ -143,13 +143,13 @@ class TestSpotifySongImportRoute:
 
         response = client.post(
             '/import/song',
-            data={'song_id': 'spotify-track-err'},
+            data={'song_id': '6rqhFgbbKwnb9MLmUQDhG7'},
             follow_redirects=True,
         )
 
         body = response.get_data(as_text=True)
         assert response.status_code == 200
-        assert 'Error importing song from Spotify. Please check the Spotify ID and try again.' in body
+        assert 'Error importing song from Spotify. Please check the link and try again.' in body
         assert 'spotify-track-secret' not in body
         assert 'provider body' not in body
         assert 'traceback' not in body
@@ -177,12 +177,12 @@ class TestSpotifySongImportRoute:
             fake_enqueue_import_job,
         )
 
-        response = client.post('/import/playlist', data={'playlist_id': 'playlist-123'})
+        response = client.post('/import/playlist', data={'playlist_id': '37i9dQZF1DXcBWIGoYBM5M'})
 
         assert response.status_code == 302
         assert captured['service_name'] == 'spotify'
         assert captured['item_type'] == 'playlist'
-        assert captured['item_id'] == 'playlist-123'
+        assert captured['item_id'] == '37i9dQZF1DXcBWIGoYBM5M'
         assert captured['spotify_token'] == 'manual-token'
 
     def test_spotify_album_import_error_hides_import_details(self, app, client, monkeypatch):
@@ -207,13 +207,13 @@ class TestSpotifySongImportRoute:
 
         response = client.post(
             '/import/album',
-            data={'album_id': 'spotify-album-err'},
+            data={'album_id': '4aawyAB9vmqN3uQ7FjRGTy'},
             follow_redirects=True,
         )
 
         body = response.get_data(as_text=True)
         assert response.status_code == 200
-        assert 'Error importing album from Spotify. Please check the Spotify ID and try again.' in body
+        assert 'Error importing album from Spotify. Please check the link and try again.' in body
         assert 'spotify-album-secret' not in body
         assert 'provider body' not in body
         assert 'traceback' not in body
@@ -240,7 +240,7 @@ class TestSpotifySongImportRoute:
 
         response = client.post(
             '/import/album',
-            data={'album_id': 'spotify-album-warn'},
+            data={'album_id': '4aawyAB9vmqN3uQ7FjRGTz'},
             follow_redirects=True,
         )
 

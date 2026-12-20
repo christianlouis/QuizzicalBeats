@@ -8,6 +8,7 @@ from musicround.helpers.metadata import get_song_metadata_by_isrc
 from musicround.helpers.import_helper import ImportHelper
 from musicround.helpers.auth_helpers import oauth
 from musicround.helpers.spotify_helper import get_spotify_token
+from musicround.helpers.service_links import parse_item_id
 
 import_songs_bp = Blueprint('import_songs', __name__, url_prefix='/import')
 
@@ -26,7 +27,7 @@ def _safe_spotify_import_error(item_type):
     """Return a browser-safe Spotify import error message."""
     return (
         f'Error importing {item_type} from Spotify. '
-        'Please check the Spotify ID and try again.'
+        'Please check the link and try again.'
     )
 
 
@@ -79,10 +80,10 @@ def import_song():
         return token_redirect
 
     if request.method == 'POST':
-        track_id = request.form.get('song_id')
+        track_id = parse_item_id('spotify', 'track', request.form.get('song_id'))
         if not track_id:
-            flash("No song ID provided for import.", "danger")
-            return redirect(request.referrer or url_for('core.search'))
+            flash("Paste a Spotify song link, for example from Share > Copy link.", "danger")
+            return redirect(url_for('import_songs.import_song'))
             
         result = ImportHelper.import_item(
             service_name='spotify',
@@ -125,10 +126,10 @@ def import_playlist():
         return token_redirect
     
     if request.method == 'POST':
-        playlist_id = request.form.get('playlist_id')
+        playlist_id = parse_item_id('spotify', 'playlist', request.form.get('playlist_id'))
         if not playlist_id:
-            flash("No playlist ID provided for import.", "danger")
-            return redirect(request.referrer or url_for('core.search'))
+            flash("Paste a Spotify playlist link, for example from Share > Copy link.", "danger")
+            return redirect(url_for('import_songs.import_playlist'))
 
         queue = current_app.config.get('import_queue')
         if not queue:
@@ -169,10 +170,10 @@ def import_album():
         return token_redirect
     
     if request.method == 'POST':
-        album_id = request.form.get('album_id')
+        album_id = parse_item_id('spotify', 'album', request.form.get('album_id'))
         if not album_id:
-            flash("No album ID provided for import.", "danger")
-            return redirect(request.referrer or url_for('core.search'))
+            flash("Paste a Spotify album link, for example from Share > Copy link.", "danger")
+            return redirect(url_for('import_songs.import_album'))
             
         result = ImportHelper.import_item(
             service_name='spotify',

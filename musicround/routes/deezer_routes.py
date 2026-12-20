@@ -15,6 +15,7 @@ import os
 import json
 from musicround.helpers.metadata import get_song_metadata_by_isrc
 from musicround.helpers.import_helper import ImportHelper
+from musicround.helpers.service_links import parse_item_id
 
 deezer_bp = Blueprint('deezer', __name__)
 
@@ -130,7 +131,7 @@ def _safe_deezer_import_error(item_type):
     """Return a browser-safe Deezer import error message."""
     return (
         f'Error importing {item_type} from Deezer. '
-        'Please check the Deezer ID and try again.'
+        'Please check the link and try again.'
     )
 
 
@@ -235,7 +236,10 @@ def import_deezer_track():
 @login_required
 def import_deezer_track_result():
     """Process the import of a single track from Deezer using the unified ImportHelper"""
-    track_id = request.form['track_id']
+    track_id = parse_item_id('deezer', 'track', request.form.get('track_id'))
+    if not track_id:
+        flash('Paste a Deezer song link, for example from Share > Copy link.', 'danger')
+        return redirect(url_for('deezer.import_deezer_track'))
     
     # Use the unified ImportHelper to handle track import
     result = ImportHelper.import_item('deezer', 'track', track_id)
@@ -260,7 +264,7 @@ def import_deezer_track_result_helper(track_id):
 def import_deezer_playlist():
     """Display form to import all tracks from a Deezer playlist"""
     if request.method == 'POST':
-        playlist_id = request.form.get('playlist_id')
+        playlist_id = parse_item_id('deezer', 'playlist', request.form.get('playlist_id'))
         if playlist_id:
             # Use the unified ImportHelper to handle playlist import
             result = ImportHelper.import_item('deezer', 'playlist', playlist_id)
@@ -276,7 +280,7 @@ def import_deezer_playlist():
                 
             return redirect(url_for('core.view_songs'))
         else:
-            flash("Playlist ID is required.", 'error')
+            flash('Paste a Deezer playlist link, for example from Share > Copy link.', 'error')
 
     return render_template('service_import.html',
                          service_name='Deezer',
@@ -291,7 +295,10 @@ def import_deezer_playlist():
 @login_required
 def import_deezer_playlist_result():
     """Process the import of all tracks from a Deezer playlist using the unified ImportHelper"""
-    playlist_id = request.form['playlist_id']
+    playlist_id = parse_item_id('deezer', 'playlist', request.form.get('playlist_id'))
+    if not playlist_id:
+        flash('Paste a Deezer playlist link, for example from Share > Copy link.', 'danger')
+        return redirect(url_for('deezer.import_deezer_playlist'))
     
     # Use the unified ImportHelper to handle playlist import
     result = ImportHelper.import_item('deezer', 'playlist', playlist_id)
@@ -324,7 +331,10 @@ def import_deezer_album():
 @login_required
 def import_deezer_album_result():
     """Process the import of all tracks from a Deezer album using the unified ImportHelper"""
-    album_id = request.form['album_id']
+    album_id = parse_item_id('deezer', 'album', request.form.get('album_id'))
+    if not album_id:
+        flash('Paste a Deezer album link, for example from Share > Copy link.', 'danger')
+        return redirect(url_for('deezer.import_deezer_album'))
     
     # Use the unified ImportHelper to handle album import
     result = ImportHelper.import_item('deezer', 'album', album_id)

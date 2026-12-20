@@ -76,9 +76,14 @@
                         class="w-full min-h-[48px] py-3 px-4 rounded-md font-semibold transition-colors {{ primary_btn if next_step == 'mp3' else quiet_btn }}">
                     <i class="fas fa-music mr-2"></i> {% if round.mp3_generated %}Create MP3 again{% else %}Create MP3{% endif %}
                 </button>
-                <p class="mt-2 text-sm text-gray-600">
+                <p id="mp3-job-status" class="mt-2 text-sm text-gray-700 hidden" role="status" aria-live="polite">
+                    <span id="mp3-job-spinner" class="inline-block align-middle animate-spin rounded-full h-4 w-4 border-b-2 border-teal-600 mr-2" aria-hidden="true"></span>
+                    <span id="mp3-job-text"></span>
+                </p>
+                <p id="mp3-downloads" class="mt-2 text-sm text-gray-600">
                     {% if round.mp3_generated %}
                     <a class="text-teal-700 underline font-semibold" href="{{ url_for('rounds.download_mp3', round_id=round.id) }}"><i class="fas fa-download mr-1"></i>Download MP3</a>
+                    <a class="ml-3 text-teal-700 underline" href="{{ url_for('rounds.download_m4a', round_id=round.id) }}" title="AAC copy that plays well on iPad and iPhone">M4A for iPad</a>
                     {% else %}All songs in one file with announcements. Takes about a minute.{% endif %}
                 </p>
             </div>
@@ -1421,22 +1426,97 @@
             loadReplacementsBtn.addEventListener('click', loadReplacements);
         }
 
-        function generateMp3(forceRegenerate = false) {
-            // Show the mp3 status modal
-            mp3StatusModal.classList.remove('hidden');
-            mp3Loading.classList.remove('hidden');
-            mp3DownloadBtnContainer.classList.add('hidden');
-            regenerateMp3Btn.classList.add('hidden');
-            mp3StatusTitle.textContent = forceRegenerate ? 'Regenerating MP3...' : 'Generating MP3...';
-            mp3StatusMessage.textContent = 'Please wait, this may take a few minutes.';
+        // The MP3 is built in the background: start a job, then poll its status
+        // and show progress right under the button. Leaving the page is fine.
+        const mp3JobStatus = document.getElementById('mp3-job-status');
+        const mp3JobSpinner = document.getElementById('mp3-job-spinner');
+        const mp3JobText = document.getElementById('mp3-job-text');
+        const mp3Downloads = document.getElementById('mp3-downloads');
+        const mp3StatusUrl = '{{ url_for("rounds.round_mp3_job_status", round_id=round.id) }}';
+        let mp3PollTimer = null;
 
+        function formatElapsed(seconds) {
+            const minutes = Math.floor(seconds / 60);
+            const rest = String(seconds % 60).padStart(2, '0');
+            return `${minutes}:${rest}`;
+        }
+
+        function showMp3Downloads(data) {
+            if (!data.download_url) {
+                return;
+            }
+            mp3Downloads.textContent = '';
+            const mp3Link = document.createElement('a');
+            mp3Link.className = 'text-teal-700 underline font-semibold';
+            mp3Link.href = data.download_url;
+            mp3Link.innerHTML = '<i class="fas fa-download mr-1"></i>Download MP3';
+            mp3Downloads.appendChild(mp3Link);
+            if (data.m4a_url) {
+                const m4aLink = document.createElement('a');
+                m4aLink.className = 'ml-3 text-teal-700 underline';
+                m4aLink.href = data.m4a_url;
+                m4aLink.title = 'AAC copy that plays well on iPad and iPhone';
+                m4aLink.textContent = 'M4A for iPad';
+                mp3Downloads.appendChild(m4aLink);
+            }
+        }
+
+        function renderMp3Job(data) {
+            mp3JobStatus.classList.remove('hidden', 'text-red-700', 'text-green-700');
+            if (data.status === 'running') {
+                mp3JobSpinner.classList.remove('hidden');
+                generateMp3Btn.disabled = true;
+                generateMp3Btn.setAttribute('aria-busy', 'true');
+                const elapsed = data.elapsed_seconds || 0;
+                mp3JobText.textContent = `Creating the MP3 (${formatElapsed(elapsed)}). Usually about a minute. You can leave this page, it keeps going.`;
+                return;
+            }
+            mp3JobSpinner.classList.add('hidden');
+            generateMp3Btn.disabled = false;
+            generateMp3Btn.removeAttribute('aria-busy');
+            if (data.status === 'failed') {
+                mp3JobStatus.classList.add('text-red-700');
+                mp3JobText.textContent = data.error || 'The MP3 could not be created. Please try again.';
+            } else if (data.status === 'ready') {
+                mp3JobStatus.classList.add('text-green-700');
+                mp3JobText.textContent = 'The MP3 is ready.';
+                showMp3Downloads(data);
+            } else {
+                mp3JobStatus.classList.add('hidden');
+            }
+        }
+
+        function pollMp3Job() {
+            window.clearTimeout(mp3PollTimer);
+            fetch(mp3StatusUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(response => response.json())
+                .then(data => {
+                    renderMp3Job(data);
+                    if (data.status === 'running') {
+                        mp3PollTimer = window.setTimeout(pollMp3Job, 2000);
+                    } else if (data.status === 'ready') {
+                        showToast('MP3 is ready', 'success');
+                        // Reload once so the next step updates, unless song edits are unsaved.
+                        if (typeof songsDirty === 'undefined' || !songsDirty) {
+                            window.setTimeout(() => window.location.reload(), 1200);
+                        }
+                    } else if (data.status === 'failed') {
+                        showToast('Error generating MP3', 'error');
+                    }
+                })
+                .catch(() => {
+                    // A network blip should not stop the progress display.
+                    mp3PollTimer = window.setTimeout(pollMp3Job, 5000);
+                });
+        }
+
+        function generateMp3(forceRegenerate = false) {
             const body = new URLSearchParams({ csrf_token: '{{ csrf_token() }}' });
             if (forceRegenerate) {
                 body.set('force', 'true');
             }
-            
-            // Send the AJAX request
-            fetch('{{ url_for("rounds.round_mp3", round_id=round.id) }}', {
+            renderMp3Job({ status: 'running', elapsed_seconds: 0 });
+            fetch('{{ url_for("rounds.start_round_mp3_job", round_id=round.id) }}', {
                 method: 'POST',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest',
@@ -1446,43 +1526,53 @@
             })
             .then(response => response.json())
             .then(data => {
-                mp3Loading.classList.add('hidden');
-                
-                if (data.success) {
-                    if (data.mp3_status === 'exists') {
-                        mp3StatusTitle.textContent = 'MP3 Already Exists';
-                        mp3StatusMessage.textContent = 'An MP3 is already available. Download it, use Shift-click on Generate MP3, or press Regenerate MP3 here to force a fresh render.';
-                        regenerateMp3Btn.classList.remove('hidden');
-                    } else {
-                        mp3StatusTitle.textContent = forceRegenerate ? 'MP3 Regenerated Successfully' : 'MP3 Generated Successfully';
-                        mp3StatusMessage.textContent = 'Your MP3 file is ready for download.';
-                    }
+                if (data.success === false) {
+                    renderMp3Job({ status: 'failed', error: data.error });
+                    showToast('Error generating MP3', 'error');
+                    return;
+                }
+                if (data.status === 'ready' && !forceRegenerate) {
+                    // Already there: offer the file and a fresh build.
+                    mp3StatusModal.classList.remove('hidden');
+                    mp3Loading.classList.add('hidden');
+                    mp3StatusTitle.textContent = 'MP3 Already Exists';
+                    mp3StatusMessage.textContent = 'An MP3 is already available. Download it, or press Regenerate MP3 to build it from scratch.';
                     mp3DownloadBtn.href = data.download_url;
                     mp3DownloadBtnContainer.classList.remove('hidden');
-                    showToast(data.message || 'MP3 generated successfully', 'success');
-                } else {
-                    mp3StatusTitle.textContent = 'Error Generating MP3';
-                    mp3StatusMessage.textContent = data.error || 'An unknown error occurred.';
-                    showToast('Error generating MP3', 'error');
+                    regenerateMp3Btn.classList.remove('hidden');
+                    renderMp3Job({ status: 'idle' });
+                    return;
                 }
+                renderMp3Job(data);
+                pollMp3Job();
             })
             .catch(error => {
-                mp3Loading.classList.add('hidden');
-                mp3StatusTitle.textContent = 'Error Generating MP3';
-                mp3StatusMessage.textContent = 'An unexpected error occurred. Please try again.';
+                renderMp3Job({ status: 'failed', error: 'An unexpected error occurred. Please try again.' });
                 showToast('Error generating MP3', 'error');
                 console.error('Error:', error);
             });
         }
 
-        // MP3 generation with AJAX
+        // MP3 generation in the background
         generateMp3Btn.addEventListener('click', function(event) {
             generateMp3(event.shiftKey);
         });
 
         regenerateMp3Btn.addEventListener('click', function() {
+            mp3StatusModal.classList.add('hidden');
             generateMp3(true);
         });
+
+        // Coming back to the page while a job runs picks the progress up again.
+        fetch(mp3StatusUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'running') {
+                    renderMp3Job(data);
+                    pollMp3Job();
+                }
+            })
+            .catch(() => {});
         
         // Close MP3 modal
         closeMP3Modal.addEventListener('click', function() {

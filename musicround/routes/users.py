@@ -585,8 +585,11 @@ def register():
 
             if invite:
                 current_app.logger.info("User %s registered via invite %s", new_user.id, invite.id)
-                flash('Registration successful. You can now log in.', 'success')
-                return redirect(url_for('users.login'))
+                # The invite link already proves the address, so there is nothing
+                # left to confirm: sign the new user straight in.
+                login_user(new_user)
+                flash(f'Welcome, {new_user.username}! Your account is ready.', 'success')
+                return redirect(url_for('core.index'))
 
             verification_sent = _send_email_verification(new_user)
             if verification_sent:
@@ -711,8 +714,8 @@ def profile():
     
     # Check if any admin users exist
     admin_role = Role.query.filter_by(name='admin').first()
-    admin_exists = False
-    if admin_role:
+    admin_exists = User.query.filter_by(is_admin=True).first() is not None
+    if admin_role and not admin_exists:
         admin_exists = admin_role.users.count() > 0
       # Get current time for token expiry checks
     now = datetime.now()
@@ -1245,11 +1248,12 @@ def setup():
         # Check if the admin role exists
         admin_role = Role.query.filter_by(name='admin').first()
         
-        # Check if any admin users already exist
-        admin_exists = False
-        if admin_role:
+        # Check if any admin users already exist, by flag (what the app checks)
+        # or by role, so only the very first user can ever claim admin here.
+        admin_exists = User.query.filter_by(is_admin=True).first() is not None
+        if admin_role and not admin_exists:
             admin_exists = admin_role.users.count() > 0
-            
+
         if admin_exists:
             flash('An administrator already exists in the system. Only the first user can be promoted to admin.', 'warning')
             return redirect(url_for('users.profile'))
@@ -1261,15 +1265,15 @@ def setup():
             db.session.commit()
             current_app.logger.info(f"Created admin role with ID {admin_role.id}")
             
-        # Assign the admin role to the current user
+        # Assign the admin role and the admin flag (the flag is what every
+        # admin check reads; the role alone left the user without access).
         if admin_role not in current_user.roles:
             current_user.roles.append(admin_role)
-            db.session.commit()
-            current_app.logger.info(f"User {current_user.username} promoted to admin")
-            flash('You have been promoted to administrator!', 'success')
-        else:
-            flash('You already have the admin role, but it may not be working correctly.', 'warning')
-        
+        current_user.is_admin = True
+        db.session.commit()
+        current_app.logger.info(f"User {current_user.username} promoted to admin")
+        flash('You have been promoted to administrator!', 'success')
+
         return redirect(url_for('users.profile'))
         
     except Exception as e:
