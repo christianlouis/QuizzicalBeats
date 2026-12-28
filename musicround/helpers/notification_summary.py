@@ -222,8 +222,12 @@ def send_notification_admin_summary(
     limit: int = 10,
     dry_run: bool = True,
     include_operational_health: bool = True,
+    only_if_actionable: bool = False,
 ) -> dict[str, Any]:
-    """Send or preview the admin notification summary."""
+    """Send or preview the admin notification summary.
+
+    With ``only_if_actionable`` no mail goes out when there is nothing to report.
+    """
     summary = notification_admin_summary(
         now=now,
         window_hours=window_hours,
@@ -239,6 +243,9 @@ def send_notification_admin_summary(
         "summary": summary,
     }
     if dry_run:
+        return result
+    if only_if_actionable and not summary["actionable_count"]:
+        result["message"] = "Nothing to report, admin summary not sent."
         return result
     if not target:
         result["failed"] = True

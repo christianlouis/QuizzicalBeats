@@ -112,6 +112,19 @@ PostgreSQL it lists the expected credential environment key names and safe
 `pg_dump`/managed-snapshot command templates without embedding host, user,
 database, or password values.
 
+### Checking CloudNativePG backups
+
+When the database is backed up by CloudNativePG/barman into the round-artifact
+bucket, set `DATABASE_BACKUP_S3_PREFIX` to the server folder of those backups
+(for example `postgresql/quizzicalbeats-postgresql-ha`). `backup readiness` and
+the admin digest then look up the newest completed base backup:
+
+- newer than `DATABASE_BACKUP_MAX_AGE_HOURS` (default 36): ready, nothing is reported
+- older, missing, or storage unreadable: `managed_database_backup_not_current`
+
+The check uses the `ROUND_ARTIFACT_S3_*` endpoint and credentials. It proves that
+backups are written, not that they can be restored; test restores separately.
+
 ## Backup Verification
 
 Ensure your backups are valid:

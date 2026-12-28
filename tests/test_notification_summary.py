@@ -107,6 +107,23 @@ def test_send_notification_admin_summary_sends_when_requested(app):
     assert kwargs['subject'] == 'Quizzical Beats notification summary'
 
 
+def test_send_notification_admin_summary_skips_empty_when_requested(app):
+    with app.app_context():
+        app.config['MAIL_RECIPIENT'] = 'admin@example.test'
+
+        with patch('musicround.helpers.notification_summary.send_email') as mock_send:
+            result = send_notification_admin_summary(
+                dry_run=False,
+                include_operational_health=False,
+                only_if_actionable=True,
+            )
+
+    assert result['summary']['actionable_count'] == 0
+    assert result['sent'] is False
+    assert result['failed'] is False
+    mock_send.assert_not_called()
+
+
 def test_notification_admin_summary_includes_operational_health(app):
     with app.app_context():
         health_payload = {
@@ -152,7 +169,7 @@ def test_notification_admin_summary_includes_operational_health(app):
                 'musicround.helpers.notification_summary.send_email'
             ) as mock_send:
                 mock_send.return_value = (True, 'sent')
-                result = send_notification_admin_summary(dry_run=False)
+                result = send_notification_admin_summary(dry_run=False, only_if_actionable=True)
 
     summary = result['summary']
     assert summary['service_health_issue_count'] == 1

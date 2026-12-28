@@ -129,6 +129,11 @@ APPLE_PREVIEW_COUNTRY=DE
 # ROUND_ARTIFACT_S3_ADDRESSING_STYLE=auto
 # ROUND_ARTIFACT_CACHE_DIR=/tmp/quizzicalbeats-artifacts
 
+# Native PostgreSQL backups (CloudNativePG/barman) in the same bucket (optional).
+# Backup readiness then checks that the newest completed backup is recent.
+# DATABASE_BACKUP_S3_PREFIX=postgresql/quizzicalbeats-postgresql-ha
+# DATABASE_BACKUP_MAX_AGE_HOURS=36
+
 # For MySQL/MariaDB:
 # SQLALCHEMY_DATABASE_URI=mysql+pymysql://username:password@localhost/musicround
 
@@ -320,6 +325,8 @@ Send the digest to `MAIL_RECIPIENT`, or override the target with `--recipient`:
 ```bash
 python run.py notifications admin-summary --send
 ```
+
+Add `--only-if-actionable` to send no email when there is nothing to report.
 
 The admin digest includes failed round email exports, dead-letter import jobs,
 OAuth reconnect warnings, public service-health issues, and backup-readiness
