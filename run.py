@@ -384,6 +384,11 @@ def main():
         action='store_true',
         help='Send the admin summary email. Omit for the default dry run.',
     )
+    admin_summary_parser.add_argument(
+        '--only-if-actionable',
+        action='store_true',
+        help='With --send, send no email when there is nothing to report.',
+    )
 
     catalog_parser = subparsers.add_parser('catalog', help='Catalog management commands')
     catalog_subparsers = catalog_parser.add_subparsers(
@@ -894,6 +899,7 @@ def main():
                     window_hours=args.window_hours,
                     limit=args.limit,
                     dry_run=not args.send,
+                    only_if_actionable=args.only_if_actionable,
                 )
                 print(json.dumps(result, indent=2, sort_keys=True))
                 return 1 if result.get("failed") else 0

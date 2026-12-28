@@ -12,6 +12,7 @@ from datetime import datetime
 import tempfile
 from flask import current_app
 
+from musicround.helpers.database_backup_status import external_database_backup_status
 from musicround.helpers.database_config import (
     database_summary,
     is_sqlite_database_uri,
@@ -780,6 +781,8 @@ def backup_readiness_report():
     The application ZIP backup is intentionally SQLite-only. Managed SQL
     deployments must use provider/native database backup tooling for the
     database and treat this app-level path as media/config-only infrastructure.
+    With DATABASE_BACKUP_S3_PREFIX set, a managed deployment is ready as long as
+    a recent completed native backup exists in object storage.
     """
     application_backup = _application_backup_support()
     database_backup = _database_backup_plan(application_backup)
@@ -810,9 +813,23 @@ def backup_readiness_report():
             ),
         })
 
-    if not application_backup["supported"] and not config_error:
+    is_managed = application_backup["database_backend"] not in ("sqlite", "unconfigured")
+    external_backup = None
+    if is_managed and not config_error:
+        external_backup = external_database_backup_status()
+        database_backup["external_backup"] = external_backup
+
+    if external_backup and external_backup["configured"]:
+        if not external_backup["ok"]:
+            issues.append({
+                "code": "managed_database_backup_not_current",
+                "severity": "error",
+                "message": external_backup["error"],
+                "hint": "Check the scheduled database backup and its object storage.",
+            })
+    elif not application_backup["supported"] and not config_error:
         issue_code = "application_backup_unsupported"
-        if application_backup["database_backend"] not in ("sqlite", "unconfigured"):
+        if is_managed:
             issue_code = "managed_database_requires_external_backup"
         issues.append({
             "code": issue_code,
@@ -823,6 +840,13 @@ def backup_readiness_report():
                 "snapshots/dumps before treating this deployment as HA-ready."
             ),
         })
+
+    if issues:
+        next_action = issues[0]["hint"]
+    elif is_managed:
+        next_action = "native database backups are current"
+    else:
+        next_action = "built-in backup command is safe for this SQLite deployment"
 
     status = "ok" if not issues else "error"
     return {
@@ -835,10 +859,7 @@ def backup_readiness_report():
         "database_backup": database_backup,
         "backup_location": backup_dir(),
         "issues": issues,
-        "next_action": (
-            "built-in backup command is safe for this SQLite deployment"
-            if not issues else issues[0]["hint"]
-        ),
+        "next_action": next_action,
         "recommended_scheduler_command": (
             "python /app/run.py backup create --auto"
             if application_backup["supported"] and not issues else None

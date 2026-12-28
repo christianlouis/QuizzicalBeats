@@ -83,8 +83,11 @@ class FilesystemRoundArtifactStore:
         return result
 
 
-def _s3_client():
-    """Build the S3-compatible client only when the object backend is selected."""
+def _s3_client(**client_options):
+    """Build the S3-compatible client only when it is needed.
+
+    Extra keyword arguments (timeouts, retries) go to the botocore ``Config``.
+    """
     try:
         import boto3
         from botocore.config import Config
@@ -98,7 +101,7 @@ def _s3_client():
         region_name=current_app.config.get("ROUND_ARTIFACT_S3_REGION") or None,
         aws_access_key_id=current_app.config.get("ROUND_ARTIFACT_S3_ACCESS_KEY_ID") or None,
         aws_secret_access_key=current_app.config.get("ROUND_ARTIFACT_S3_SECRET_ACCESS_KEY") or None,
-        config=Config(s3={"addressing_style": addressing_style}),
+        config=Config(s3={"addressing_style": addressing_style}, **client_options),
     )
 
 

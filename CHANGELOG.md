@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `DATABASE_BACKUP_S3_PREFIX`: backup readiness and the admin digest check the age of the
+  newest completed CloudNativePG/barman backup instead of always flagging managed databases.
+- `notifications admin-summary --only-if-actionable` sends no email when all is well.
 - Round MP3s are built in the background: "Create MP3" starts a job and the round page
   shows its progress (`POST /rounds/<id>/mp3/start`, `GET /rounds/<id>/mp3/status`), also
   after leaving and coming back. MP3 and M4A downloads stay on the page. Job state is kept

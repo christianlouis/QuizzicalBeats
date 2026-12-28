@@ -137,6 +137,10 @@ class Config:
     ROUND_ARTIFACT_S3_ACCESS_KEY_ID = os.getenv("ROUND_ARTIFACT_S3_ACCESS_KEY_ID", "")
     ROUND_ARTIFACT_S3_SECRET_ACCESS_KEY = os.getenv("ROUND_ARTIFACT_S3_SECRET_ACCESS_KEY", "")
     ROUND_ARTIFACT_S3_ADDRESSING_STYLE = os.getenv("ROUND_ARTIFACT_S3_ADDRESSING_STYLE", "auto")
+    # Folder of the native PostgreSQL (barman/CloudNativePG) backups inside
+    # ROUND_ARTIFACT_S3_BUCKET. When set, backup readiness checks their age.
+    DATABASE_BACKUP_S3_PREFIX = os.getenv("DATABASE_BACKUP_S3_PREFIX", "")
+    DATABASE_BACKUP_MAX_AGE_HOURS = _int_from_env("DATABASE_BACKUP_MAX_AGE_HOURS", 36)
     # Openmusic demo endpoint is the default discovery source. A local mirror is optional.
     OMDB_SERVER_URL = os.getenv("OMDB_SERVER_URL", "https://server.openmusic.app")
     OMDB_SERVER_TIMEOUT = _int_from_env("OMDB_SERVER_TIMEOUT", 10)
